@@ -47,6 +47,17 @@ To schedule it on Windows, create a Task Scheduler task that runs this project's
 
 The public sources and their terms can change. ApplyX only uses the listed public APIs; it does not scrape login-protected pages, bypass access controls, or evade CAPTCHAs.
 
+## Deploying on Render
+
+For a Render Web Service, use:
+
+- **Build Command:** `pip install -r requirements.txt`
+- **Start Command:** `gunicorn app:app --bind 0.0.0.0:$PORT --workers 1`
+
+Set `APPLYX_SECRET_KEY` to a persistent secret in the Render environment. Gunicorn is installed on non-Windows platforms through `requirements.txt`; the Windows environment marker keeps local Windows installs working.
+
+The current SQLite database and uploaded files are stored on the local filesystem. Render's default filesystem is ephemeral, so data may be lost on redeploy or instance replacement. Configure persistent storage or move the database and uploads to durable managed services before relying on a hosted deployment. The optional Playwright assistant opens a local desktop browser and is not supported on a headless Render service.
+
 ## Data and matching notes
 
 - SQLite uses foreign keys, parameterized SQL, and indexes. All user-specific resume, match, application, and cover-letter reads are scoped to the authenticated user.
