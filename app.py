@@ -1,0 +1,97 @@
+import click
+import json
+from flask import Flask, flash, g, redirect, render_template, request, session, url_for
+from flask_wtf.csrf import CSRFProtect
+
+from config import Config, configure_instance
+from database import close_db, get_db, init_db
+
+
+csrf = CSRFProtect()
+
+
+def create_app(test_config=None):
+    app = Flask(__name__, instance_relative_config=True)
+    app.config.from_object(Config)
+    configure_instance(app)
+    if test_config:
+        app.config.update(test_config)
+    csrf.init_app(app)
+
+    from routes.auth import bp as auth_bp
+    from routes.automation import bp as automation_bp
+    from routes.main import bp as main_bp
+    from routes.profile import bp as profile_bp
+    from routes.resumes import bp as resumes_bp
+
+    app.register_blueprint(auth_bp)
+    app.register_blueprint(main_bp)
+    app.register_blueprint(profile_bp)
+    app.register_blueprint(resumes_bp)
+    app.register_blueprint(automation_bp)
+    app.teardown_appcontext(close_db)
+
+    @app.before_request
+    def require_login():
+        public_endpoints = {"auth.login", "auth.register", "static"}
+        if request.endpoint not in public_endpoints and not session.get("user_id"):
+            return redirect(url_for("auth.login"))
+        if session.get("user_id"):
+            user = get_db().execute(
+                "SELECT id, email, full_name FROM users WHERE id = ?",
+                (session["user_id"],),
+            ).fetchone()
+            if user is None:
+                session.clear()
+                return redirect(url_for("auth.login"))
+            g.current_user = user
+
+    @app.context_processor
+    def inject_user():
+        return {"current_user": getattr(g, "current_user", None)}
+
+    @app.template_filter("from_json")
+    def from_json(value):
+        return json.loads(value or "[]")
+
+    @app.errorhandler(413)
+    def file_too_large(_error):
+        flash("That file exceeds the 8 MB upload limit.", "error")
+        return redirect(url_for("resumes.index"))
+
+    @app.errorhandler(404)
+    def not_found(_error):
+        return render_template("not_found.html"), 404
+
+    with app.app_context():
+        init_db()
+
+    @app.cli.command("discover-jobs")
+    def discover_jobs_command():
+        """Fetch new jobs from configured public job-board APIs."""
+        from services.job_discovery import discover_jobs
+
+        result = discover_jobs()
+        click.echo(
+            "Sources reached: {sources}; new jobs: {new}".format(
+                sources=result["sources"], new=result["new"]
+            )
+        )
+        for error in result["errors"]:
+            click.echo("Source warning: " + error, err=True)
+
+    @app.cli.command("init-db")
+    def init_db_command():
+        """Create the local SQLite schema."""
+        with app.app_context():
+            init_db()
+        click.echo("ApplyX database initialized.")
+
+    return app
+
+
+app = create_app()
+
+
+if __name__ == "__main__":
+    app.run(debug=False)

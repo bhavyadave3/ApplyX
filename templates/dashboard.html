@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Overview{% endblock %}
+{% block eyebrow %}Overview{% endblock %}
+{% block content %}
+<section class="page-heading heading-row">
+  <div><div class="eyebrow">YOUR SEARCH, IN FOCUS</div><h1>A clearer path forward<span class="heading-period">.</span></h1><p class="page-subtitle">A considered view of your opportunities and next steps.</p></div>
+  <a class="button button-primary" href="{{ url_for('main.jobs') }}">Explore opportunities <span>↗</span></a>
+</section>
+<section class="metric-grid" aria-label="Search statistics">
+  <article class="metric-card metric-primary"><div class="metric-top"><span>Opportunities</span><span class="metric-mark">01</span></div><strong>{{ counts.discovered }}</strong><small>Discovered from public sources</small><span class="metric-line"></span></article>
+  <article class="metric-card"><div class="metric-top"><span>Shortlisted</span><span class="metric-mark">02</span></div><strong>{{ counts.shortlisted }}</strong><small>Roles you want to explore</small></article>
+  <article class="metric-card"><div class="metric-top"><span>Applications</span><span class="metric-mark">03</span></div><strong>{{ counts.applied }}</strong><small>Marked as applied by you</small></article>
+  <article class="metric-card"><div class="metric-top"><span>In conversation</span><span class="metric-mark">04</span></div><strong>{{ counts.interviews }}</strong><small>Interviews you are tracking</small></article>
+</section>
+<section class="dashboard-grid">
+  <article class="panel opportunities-panel">
+    <div class="panel-heading"><div><div class="eyebrow">MATCHED TO YOUR RESUME</div><h2>Worth a closer look</h2></div><a class="text-link" href="{{ url_for('main.jobs') }}">All opportunities <span>→</span></a></div>
+    {% if best_jobs %}
+    <div class="opportunity-list">{% for job in best_jobs %}
+      <a class="opportunity-row" href="{{ url_for('main.job_detail', job_id=job.id) }}">
+        <span class="company-monogram">{{ job.company[0]|upper }}</span><span class="opportunity-copy"><strong>{{ job.title }}</strong><small>{{ job.company }} <i>·</i> {{ job.location }}</small></span>
+        <span class="match-badge {% if job.score >= 70 %}match-high{% elif job.score >= 45 %}match-mid{% else %}match-low{% endif %}">{{ job.score }}<small>%</small></span><span class="row-arrow">↗</span>
+      </a>
+    {% endfor %}</div>
+    {% else %}
+    <div class="empty-state"><div class="empty-glyph">⌕</div><h3>Your next opportunity starts here</h3><p>Upload a resume, then discover roles from public job boards. Your match scores will appear here.</p><div class="empty-actions"><a class="button button-secondary" href="{{ url_for('resumes.index') }}">Add a resume</a><a class="text-link" href="{{ url_for('main.jobs') }}">Browse jobs →</a></div></div>
+    {% endif %}
+  </article>
+  <aside class="right-column">
+    <article class="panel match-panel">
+      <div class="panel-heading"><div><div class="eyebrow">MATCH HEALTH</div><h2>Resume alignment</h2></div><span class="spark-icon">✳</span></div>
+      <div class="score-wrap"><div class="score-ring" style="--score: {{ average }}%"><div><strong>{{ average }}<small>%</small></strong><span>average match</span></div></div></div>
+      <p class="muted-copy">{% if average %}Based on each role’s strongest resume match. A guide, not a hiring prediction.{% else %}Add a resume and discover roles to see how your skills align.{% endif %}</p>
+      <a class="quiet-link" href="{{ url_for('resumes.index') }}">Manage resumes <span>→</span></a>
+    </article>
+    <article class="panel activity-panel">
+      <div class="panel-heading"><div><div class="eyebrow">RECENT ACTIVITY</div><h2>In your workspace</h2></div></div>
+      {% if activity %}<div class="activity-list">{% for item in activity %}<div class="activity-row"><span class="activity-dot"></span><div><strong>{{ item.action }}</strong><small>{{ item.details or "Workspace update" }} <i>·</i> {{ item.created_at[:16] }}</small></div></div>{% endfor %}</div>
+      {% else %}<p class="empty-inline">Your activity will appear here as you get started.</p>{% endif %}
+    </article>
+  </aside>
+</section>
+<section class="panel pipeline-panel">
+  <div class="panel-heading"><div><div class="eyebrow">YOUR PIPELINE</div><h2>Application progress</h2></div><a class="text-link" href="{{ url_for('main.applications') }}">Open tracker <span>→</span></a></div>
+  {% if status_rows %}
+  <div class="pipeline-bars">{% for row in status_rows %}<div class="pipeline-item"><div class="pipeline-label"><span>{{ row.status }}</span><strong>{{ row.count }}</strong></div><div class="bar-track"><span style="width: {{ ((row.count / pipeline_total) * 100)|round|int }}%"></span></div></div>{% endfor %}</div>
+  {% else %}<p class="empty-inline">Shortlist an opportunity to start tracking your progress.</p>{% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Applications{% endblock %}
+{% block eyebrow %}Applications{% endblock %}
+{% block content %}
+<section class="page-heading heading-row">
+  <div><div class="eyebrow">KEEP THE MOMENTUM</div><h1>Your application pipeline<span class="heading-period">.</span></h1><p class="page-subtitle">A private, practical record of the opportunities you are pursuing.</p></div>
+  <a class="button button-secondary" href="{{ url_for('main.jobs') }}">Find opportunities <span>↗</span></a>
+</section>
+{% if applications %}
+<section class="panel table-panel">
+  <div class="table-toolbar"><div><strong>{{ applications|length }}</strong> tracked opportunities</div><span class="table-note">Select a role to update notes, status, and reminders.</span></div>
+  <div class="table-scroll"><table><thead><tr><th>ROLE & COMPANY</th><th>STATUS</th><th>LOCATION</th><th>FOLLOW-UP</th><th>UPDATED</th><th></th></tr></thead><tbody>
+  {% for application in applications %}<tr>
+    <td><a class="table-role" href="{{ url_for('main.job_detail', job_id=application.job_id) }}">{{ application.title }}</a><small>{{ application.company }}</small></td>
+    <td><span class="status-chip status-{{ application.status|lower|replace(' ', '-') }}">{{ application.status }}</span></td>
+    <td>{{ application.location }}</td><td>{{ application.follow_up_at or "—" }}</td><td>{{ application.updated_at[:10] }}</td>
+    <td><a class="row-arrow" href="{{ url_for('main.job_detail', job_id=application.job_id) }}" aria-label="Update {{ application.title }}">↗</a></td>
+  </tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% else %}
+<section class="empty-panel"><div class="empty-glyph">◷</div><h2>Your pipeline, on your terms</h2><p>Shortlist an opportunity or open its detail page to add it to your tracker. Application status is only marked when you update it.</p><a class="button button-primary" href="{{ url_for('main.jobs') }}">Explore opportunities <span>→</span></a></section>
+{% endif %}
+{% endblock %}

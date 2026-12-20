@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% set page_title = "Create your account" if mode == "register" else "Welcome back" %}
+{% block title %}{{ page_title }}{% endblock %}
+{% block auth_content %}
+<main class="auth-card">
+  <div class="auth-kicker"><span class="kicker-line"></span> A MORE CONSIDERED SEARCH</div>
+  <h1>{{ "Make your next move." if mode == "register" else "Good to see you." }}</h1>
+  <p class="auth-subtitle">{{ "One workspace for finding work that fits." if mode == "register" else "Pick up where your next opportunity begins." }}</p>
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if mode == "register" %}
+    <label class="field-label" for="full_name">Full name</label>
+    <input class="text-input" id="full_name" name="full_name" autocomplete="name" maxlength="120" placeholder="How should we address you?" required>
+    {% endif %}
+    <label class="field-label" for="email">Email address</label>
+    <input class="text-input" id="email" name="email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" required>
+    <label class="field-label" for="password">Password</label>
+    <input class="text-input" id="password" name="password" type="password" autocomplete="{{ 'new-password' if mode == 'register' else 'current-password' }}" minlength="{{ 10 if mode == 'register' else 1 }}" required>
+    {% if mode == "register" %}<small class="field-hint">Use at least 10 characters.</small>{% endif %}
+    <button class="button button-primary button-wide" type="submit">{{ "Create account" if mode == "register" else "Sign in" }} <span>→</span></button>
+  </form>
+  <div class="auth-switch">{{ "Already have an account?" if mode == "register" else "New to ApplyX?" }} <a href="{{ url_for('auth.login' if mode == 'register' else 'auth.register') }}">{{ "Sign in" if mode == "register" else "Create an account" }}</a></div>
+  <div class="auth-assurance"><span class="shield">◇</span><span>Private by design. Your resume and profile are stored locally.</span></div>
+</main>
+{% endblock %}

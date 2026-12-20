@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Discover jobs{% endblock %}
+{% block eyebrow %}Discover jobs{% endblock %}
+{% block content %}
+<section class="page-heading heading-row">
+  <div><div class="eyebrow">PUBLIC OPPORTUNITIES, PERSONALIZED</div><h1>Find your next fit<span class="heading-period">.</span></h1><p class="page-subtitle">Roles from permitted public job-board APIs, ranked against your resumes.</p></div>
+  <form method="post" action="{{ url_for('main.discover') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button button-primary" type="submit">Refresh opportunities <span>↻</span></button></form>
+</section>
+<section class="notice-strip"><span class="notice-icon">i</span><span>Discovery contacts public job-board APIs only when you request it. Job availability and match scores are estimates; verify details at the source.</span></section>
+<form class="filter-panel" method="get" action="{{ url_for('main.jobs') }}">
+  <label class="search-wrap"><span>⌕</span><input name="q" value="{{ filters.q }}" placeholder="Role, company or keyword" aria-label="Search jobs"></label>
+  <select name="category" aria-label="Filter by category"><option value="">All specializations</option>{% for category in categories %}<option value="{{ category }}" {% if filters.category == category %}selected{% endif %}>{{ category }}</option>{% endfor %}</select>
+  <input name="location" value="{{ filters.location }}" placeholder="Location" aria-label="Filter by location">
+  <select name="experience" aria-label="Filter by experience"><option value="">Any experience</option><option value="entry" {% if filters.experience == 'entry' %}selected{% endif %}>0–2 years</option><option value="mid" {% if filters.experience == 'mid' %}selected{% endif %}>3–5 years</option><option value="senior" {% if filters.experience == 'senior' %}selected{% endif %}>6+ years</option></select>
+  <input name="employment" value="{{ filters.employment }}" placeholder="Employment type" aria-label="Filter by employment type">
+  <button class="button button-secondary filter-button" type="submit">Filter</button>
+</form>
+<div class="results-meta"><span><strong>{{ jobs|length }}</strong> opportunities shown <span class="meta-separator">·</span> Ranked by your best resume match</span><a class="text-link" href="{{ url_for('main.jobs') }}">Clear filters</a></div>
+{% if jobs %}
+<section class="job-list">{% for job in jobs %}
+  <article class="job-card">
+    <div class="company-monogram">{{ job.company[0]|upper }}</div>
+    <div class="job-card-main"><div class="job-card-top"><a href="{{ url_for('main.job_detail', job_id=job.id) }}" class="job-title">{{ job.title }}</a>{% if job.application_status %}<span class="status-chip">{{ job.application_status }}</span>{% endif %}</div>
+      <div class="job-meta"><span>{{ job.company }}</span><i>·</i><span>{{ job.location }}</span><i>·</i><span>{{ job.category }}</span></div>
+      <div class="job-tags"><span>{{ job.employment_type }}</span>{% if job.salary %}<span>{{ job.salary }}</span>{% endif %}<span>{{ job.source_name }}</span></div>
+    </div>
+    {% if job.score is not none %}<div class="job-match {% if job.score >= 70 %}match-high{% elif job.score >= 45 %}match-mid{% else %}match-low{% endif %}"><strong>{{ job.score }}<small>%</small></strong><span>best match</span></div>{% else %}<div class="job-match no-match"><strong>—</strong><span>add resume</span></div>{% endif %}
+    <a class="card-arrow" href="{{ url_for('main.job_detail', job_id=job.id) }}" aria-label="View {{ job.title }}">↗</a>
+  </article>
+{% endfor %}</section>
+{% else %}
+<section class="empty-panel"><div class="empty-glyph">⌕</div><h2>No opportunities to show yet</h2><p>{% if filters.q or filters.category or filters.location %}Try another search, or clear filters. If this is your first visit, refresh to query public job sources.{% else %}Refresh to fetch real opportunities from public job sources. No sample or placeholder listings are shown.{% endif %}</p><div class="empty-actions"><form method="post" action="{{ url_for('main.discover') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button button-primary" type="submit">Discover jobs <span>↻</span></button></form><a class="button button-secondary" href="{{ url_for('resumes.index') }}">Manage resumes</a></div></section>
+{% endif %}
+{% endblock %}

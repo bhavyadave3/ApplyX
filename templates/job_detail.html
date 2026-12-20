@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}{{ job.title }}{% endblock %}
+{% block eyebrow %}<a href="{{ url_for('main.jobs') }}">Discover jobs</a> / {{ job.company }}{% endblock %}
+{% block content %}
+<a class="back-link" href="{{ url_for('main.jobs') }}">← Back to opportunities</a>
+<section class="detail-hero panel">
+  <div class="company-monogram company-large">{{ job.company[0]|upper }}</div>
+  <div class="detail-title"><div class="eyebrow">{{ job.category }} <span>·</span> {{ job.source_name }}</div><h1>{{ job.title }}</h1><div class="job-meta"><span>{{ job.company }}</span><i>·</i><span>{{ job.location }}</span><i>·</i><span>{{ job.employment_type }}</span></div></div>
+  <div class="detail-actions"><a class="button button-secondary" href="{{ job.application_url }}" target="_blank" rel="noopener noreferrer">View at source <span>↗</span></a>
+    {% if application %}<a class="button button-primary" href="{{ url_for('main.applications') }}">In your tracker <span>→</span></a>
+    {% else %}<form method="post" action="{{ url_for('main.shortlist', job_id=job.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button button-primary" type="submit">＋ Shortlist</button></form>{% endif %}
+  </div>
+</section>
+<div class="detail-layout">
+  <div class="detail-main-column">
+    <section class="panel detail-section">
+      <div class="panel-heading"><div><div class="eyebrow">THE OPPORTUNITY</div><h2>Role overview</h2></div></div>
+      <div class="job-facts"><div><small>Location</small><strong>{{ job.location }}</strong></div><div><small>Employment</small><strong>{{ job.employment_type }}</strong></div><div><small>Salary</small><strong>{{ job.salary or "Not listed" }}</strong></div><div><small>Experience</small><strong>{{ (job.experience_min|string + "+ years") if job.experience_min is not none else "Not specified" }}</strong></div></div>
+      <div class="description-copy">{{ job.description }}</div>
+      <a class="source-link" href="{{ job.application_url }}" target="_blank" rel="noopener noreferrer">Read the original listing at {{ job.source_name }} <span>↗</span></a>
+    </section>
+    <section class="panel detail-section">
+      <div class="panel-heading"><div><div class="eyebrow">EVIDENCE-BASED COMPARISON</div><h2>Resume alignment</h2></div></div>
+      {% if matches %}
+      <div class="resume-match-list">{% for match in matches %}<article class="resume-match-card">
+        <div class="resume-match-top"><div><strong>{{ match.original_name }}</strong><small>{{ match.resume_category }}{% if loop.first %} <span class="recommended-pill">Recommended</span>{% endif %}</small></div><div class="match-badge {% if match.score >= 70 %}match-high{% elif match.score >= 45 %}match-mid{% else %}match-low{% endif %}">{{ match.score }}<small>%</small></div></div>
+        <p>{{ match.explanation }}</p>
+        {% if match.matched_skills_json != '[]' %}<div class="skill-line"><small>FOUND IN RESUME</small><div class="skill-pills">{% for skill in match.matched_skills_json|from_json %}<span class="skill-positive">{{ skill }}</span>{% endfor %}</div></div>{% endif %}
+        {% if match.missing_skills_json != '[]' %}<div class="skill-line"><small>NOT FOUND — REVIEW BEFORE CLAIMING</small><div class="skill-pills">{% for skill in match.missing_skills_json|from_json %}<span class="skill-missing">{{ skill }}</span>{% endfor %}</div></div>{% endif %}
+      </article>{% endfor %}</div>
+      <p class="disclaimer">Scores are a transparent heuristic over extracted resume text and job requirements, not a hiring prediction. Missing information is not assumed to be a qualification.</p>
+      {% else %}<div class="empty-inline">Add a resume to compare your experience against this role. <a href="{{ url_for('resumes.index') }}">Upload a resume →</a></div>{% endif %}
+    </section>
+    <section class="panel detail-section" id="cover-letter">
+      <div class="panel-heading"><div><div class="eyebrow">APPLICATION PREPARATION</div><h2>Cover letter draft</h2></div></div>
+      <p class="muted-copy">Drafts use only skills found in your resume and details from this listing. Review and edit every line; nothing is sent to the employer.</p>
+      <form method="post" action="{{ url_for('main.save_cover_letter', job_id=job.id) }}" class="cover-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <textarea name="content" rows="10" maxlength="12000" placeholder="Generate a fact-based draft, then make it your own.">{{ letter.content if letter else '' }}</textarea>
+        <div class="form-actions"><button class="button button-secondary" type="submit" name="generate" value="1">✳ Generate draft</button><button class="button button-primary" type="submit">Save your edits <span>→</span></button></div>
+      </form>
+    </section>
+  </div>
+  <aside class="detail-side-column">
+    <section class="panel tracker-card"><div class="eyebrow">APPLICATION TRACKER</div><h2>{% if application %}{{ application.status }}{% else %}Not tracking yet{% endif %}</h2><p class="muted-copy">Keep your progress, follow-up date, and private notes together.</p>
+      <form method="post" action="{{ url_for('main.update_application', job_id=job.id) }}" class="form-stack compact-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="field-label" for="status">Status</label><select class="text-input" id="status" name="status">{% for status in statuses %}<option value="{{ status }}" {% if (application and application.status == status) or (not application and status == 'Discovered') %}selected{% endif %}>{{ status }}</option>{% endfor %}</select>
+        <label class="field-label" for="applied_at">Application date</label><input class="text-input" id="applied_at" type="date" name="applied_at" value="{{ application.applied_at if application and application.applied_at else '' }}">
+        <label class="field-label" for="follow_up_at">Follow up on</label><input class="text-input" id="follow_up_at" type="date" name="follow_up_at" value="{{ application.follow_up_at if application and application.follow_up_at else '' }}">
+        <label class="field-label" for="notes">Private notes</label><textarea class="text-input textarea-small" id="notes" name="notes" rows="3" maxlength="5000" placeholder="A detail to remember…">{{ application.notes if application else '' }}</textarea>
+        <button class="button button-primary button-wide" type="submit">Update tracker <span>→</span></button>
+      </form>
+    </section>
+    <section class="panel assistant-card"><div class="eyebrow">OPTIONAL BROWSER ASSIST</div><h2>Make the first steps easier.</h2><p class="muted-copy">Open the public application page and prefill only your profile name, email, and location. Review everything and submit manually.</p>
+      <ul class="assistant-guardrails"><li>No application is submitted</li><li>No resume files or answers are uploaded</li><li>Browser assist runs on this computer</li></ul>
+      <form method="post" action="{{ url_for('automation.start', job_id=job.id) }}" data-confirm="This opens the external application page in a browser and may fill your profile name, email, and location. Your details will be shared with that site. You review every field and must submit manually. Continue?">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button button-secondary button-wide" type="submit">Open & prefill contact details <span>↗</span></button>
+      </form>
+      {% if browser_state %}
+      <div class="automation-state" id="automationState" data-status-url="{{ url_for('automation.status', job_id=job.id) }}" aria-live="polite">
+        <strong class="automation-state-title">{% if browser_state.state == 'starting' %}Opening browser…{% elif browser_state.state == 'ready' %}Browser is ready{% elif browser_state.state == 'error' %}Browser could not start{% else %}Browser assistance closed{% endif %}</strong>
+        <small class="automation-state-detail">{% if browser_state.error %}{{ browser_state.error }}{% elif browser_state.state == 'ready' %}{{ browser_state.filled }} contact field(s) prefilled. Review them before submitting.{% elif browser_state.state == 'starting' %}Waiting for the public application page.{% else %}Open the source link to continue manually.{% endif %}</small>
+      </div>
+      <form method="post" action="{{ url_for('automation.stop', job_id=job.id) }}" class="assist-stop-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="text-link" type="submit">Close browser assistance</button></form>
+      {% endif %}
+      <small class="field-hint">Requires Chromium installed with Playwright. If unavailable, use “View at source” and complete the form yourself.</small>
+    </section>
+  </aside>
+</div>
+{% endblock %}

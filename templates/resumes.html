@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}My resumes{% endblock %}
+{% block eyebrow %}My resumes{% endblock %}
+{% block content %}
+<section class="page-heading heading-row">
+  <div><div class="eyebrow">YOUR EXPERIENCE, ORGANIZED</div><h1>Resumes that work for you<span class="heading-period">.</span></h1><p class="page-subtitle">Keep focused versions for different roles. Files and extracted text stay on this device.</p></div>
+</section>
+<section class="resume-upload-panel panel">
+  <div class="upload-intro"><span class="upload-icon">↑</span><div><h2>Add a resume</h2><p>PDF or DOCX · up to 8 MB · selectable text required</p></div></div>
+  <form method="post" action="{{ url_for('resumes.upload') }}" enctype="multipart/form-data" class="upload-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label class="file-picker" for="resumeFile"><span>Choose a file</span><small id="fileName">No file selected</small></label>
+    <input class="visually-hidden" type="file" id="resumeFile" name="resume" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required>
+    <label class="visually-hidden" for="resumeCategory">Resume specialization</label>
+    <select id="resumeCategory" name="category" aria-label="Resume specialization"><option value="">Suggest a category</option>{% for category in categories %}<option value="{{ category }}">{{ category }}</option>{% endfor %}</select>
+    <button class="button button-primary" type="submit">Upload & analyze <span>→</span></button>
+  </form>
+</section>
+<section class="section-heading-row"><div><div class="eyebrow">YOUR LIBRARY</div><h2>Resume versions <span class="count-pill">{{ resumes|length }}</span></h2></div></section>
+{% if resumes %}
+<section class="resume-grid">{% for resume in resumes %}
+  <article class="resume-card panel">
+    <div class="resume-card-top"><span class="file-icon">{{ resume.stored_name.rsplit('.', 1)[-1]|upper }}</span>{% if resume.is_default %}<span class="default-pill"><span>✓</span> Default</span>{% else %}<span class="resume-date">{{ resume.created_at[:10] }}</span>{% endif %}</div>
+    <h3 title="{{ resume.original_name }}">{{ resume.original_name }}</h3>
+    <span class="category-pill">{{ resume.category }}</span>
+    <p class="resume-note">Text extracted for local matching. Original file remains private.</p>
+    <div class="resume-card-actions"><a class="quiet-link" href="{{ url_for('resumes.download', resume_id=resume.id) }}">Download <span>↓</span></a>
+      <details class="action-menu"><summary aria-label="Resume actions" title="Resume actions">···</summary><div class="action-menu-pop">
+        <form method="post" action="{{ url_for('resumes.rename', resume_id=resume.id) }}" class="rename-inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="visually-hidden" for="rename-{{ resume.id }}">New file name</label><input id="rename-{{ resume.id }}" name="name" value="{{ resume.original_name }}" maxlength="250"><button type="submit">Rename</button></form>
+        {% if not resume.is_default %}<form method="post" action="{{ url_for('resumes.set_default', resume_id=resume.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Set as category default</button></form>{% endif %}
+        <form method="post" action="{{ url_for('resumes.delete', resume_id=resume.id) }}" data-confirm="Delete this resume and remove its match recommendations?"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="danger-action" type="submit">Delete resume</button></form>
+      </div></details>
+    </div>
+  </article>
+{% endfor %}</section>
+{% else %}
+<section class="empty-panel"><div class="empty-glyph">▤</div><h2>Start with the experience you already have</h2><p>Upload a resume to get evidence-based matching against real job descriptions. Your files stay in the local ApplyX instance.</p></section>
+{% endif %}
+<p class="privacy-footnote"><span>◇</span> We extract text locally for matching. No resume is sent to a job board unless you choose to upload it yourself.</p>
+{% endblock %}

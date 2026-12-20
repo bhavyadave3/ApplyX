@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Profile{% endblock %}
+{% block eyebrow %}Profile{% endblock %}
+{% block content %}
+<section class="page-heading"><div><div class="eyebrow">YOUR VERIFIED DETAILS</div><h1>Your profile<span class="heading-period">.</span></h1><p class="page-subtitle">These details can be used to prepare drafts and prefill contact fields when you explicitly choose browser assistance.</p></div></section>
+<div class="profile-layout">
+  <section class="panel profile-form-panel"><div class="panel-heading"><div><div class="eyebrow">PERSONAL INFORMATION</div><h2>Contact details</h2></div></div>
+    <form method="post" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="field-label" for="full_name">Full name</label><input class="text-input" id="full_name" name="full_name" value="{{ user.full_name }}" autocomplete="name" maxlength="120" required>
+      <label class="field-label" for="email">Email address</label><input class="text-input" type="email" id="email" name="email" value="{{ user.email }}" autocomplete="email" maxlength="254" required>
+      <label class="field-label" for="location">Location</label><input class="text-input" id="location" name="location" value="{{ user.location }}" autocomplete="address-level2" maxlength="160" placeholder="City, region">
+      <label class="field-label" for="headline">Professional headline <span class="label-optional">OPTIONAL</span></label><input class="text-input" id="headline" name="headline" value="{{ user.headline }}" maxlength="200" placeholder="e.g. Software engineer">
+      <div class="form-actions"><button class="button button-primary" type="submit">Save profile <span>→</span></button></div>
+    </form>
+  </section>
+  <aside class="panel profile-privacy-panel"><span class="privacy-illustration">◇</span><div class="eyebrow">LOCAL BY DEFAULT</div><h2>Your details are yours.</h2><p>Profile information and resumes are stored in the local SQLite database and uploads folder. ApplyX does not send them to job sources during discovery.</p><div class="privacy-divider"></div><small>Browser assistance sends only the contact fields you approve to the public application page you selected.</small></aside>
+</div>
+{% endblock %}
