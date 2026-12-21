@@ -80,6 +80,10 @@ Configure these environment variables for outgoing mail:
 
 On Render, add these values to the web service environment and use credentials from your SMTP provider. Keep the password private. Registration remains unverified if email delivery fails; configure mail and use the resend link to retry. The domain blocklist is updated when the `disposable-email-domains` dependency is upgraded; as with any blocklist, newly created or unlisted temporary domains may not be recognized immediately.
 
+### Gmail SMTP
+
+For Gmail or Google Workspace, set `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, and `SMTP_USE_TLS=true`. Set `SMTP_FROM` and `SMTP_USERNAME` to your Gmail address and `SMTP_PASSWORD` to a Google **App Password** (not your normal account password). App Passwords require 2-Step Verification on the Google account; create one in [Google Account security settings](https://myaccount.google.com/apppasswords) and save it directly as a Render secret.
+
 ## Data and matching notes
 
 - SQLite uses foreign keys, parameterized SQL, and indexes. All user-specific resume, match, application, and cover-letter reads are scoped to the authenticated user.

@@ -10,6 +10,7 @@ from automation.application_assistant import _field_value, _is_public_https
 from app import create_app
 from database import DatabaseConnection, POSTGRES_SCHEMA, SCHEMA, get_db
 from services import job_discovery
+from services.email_verification import email_delivery_configuration_error
 from services.job_discovery import _records
 from services.matching import evaluate, find_skills
 
@@ -165,6 +166,22 @@ def test_resending_verification_does_not_disclose_account_existence(client):
     )
     assert existing.status_code == 200
     assert b"If this address belongs to an unverified account" in existing.data
+
+
+def test_gmail_requires_app_password_for_smtp_delivery(app):
+    app.config.update(
+        MAIL_SUPPRESS_SEND=False,
+        PUBLIC_URL="https://applyx.example.com",
+        SMTP_HOST="smtp.gmail.com",
+        SMTP_PORT=587,
+        SMTP_FROM="sender@example.com",
+        SMTP_USERNAME="sender@example.com",
+        SMTP_PASSWORD="",
+    )
+    with app.app_context():
+        assert "Google App Password" in email_delivery_configuration_error()
+        app.config["SMTP_PASSWORD"] = "test-app-password"
+        assert email_delivery_configuration_error() is None
 
 
 def test_missing_smtp_is_reported_and_retry_does_not_wait(client, app):

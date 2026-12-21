@@ -83,11 +83,19 @@ def email_delivery_configuration_error():
         return None
     base_url = current_app.config.get("PUBLIC_URL", "").strip()
     parsed = urlsplit(base_url)
-    if not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment:
+    if (
+        not parsed.netloc
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
         return "Set APPLYX_PUBLIC_URL to the canonical application URL."
     if parsed.scheme != "https" and parsed.hostname not in {"localhost", "127.0.0.1"}:
         return "APPLYX_PUBLIC_URL must use HTTPS outside local development."
-    if not current_app.config.get("SMTP_HOST", "").strip():
+    smtp_host = current_app.config.get("SMTP_HOST", "").strip().lower()
+    if not smtp_host:
         return "Set SMTP_HOST in the service environment."
     if not current_app.config.get("SMTP_FROM", "").strip():
         return "Set SMTP_FROM to a sender address verified with your mail provider."
@@ -97,6 +105,10 @@ def email_delivery_configuration_error():
         return "Choose SMTP STARTTLS or SMTP SSL, not both."
     username = current_app.config.get("SMTP_USERNAME", "").strip()
     password = current_app.config.get("SMTP_PASSWORD", "")
+    if smtp_host in {"smtp.gmail.com", "smtp.googlemail.com"} and (
+        not username or not password
+    ):
+        return "Gmail requires SMTP_USERNAME and a Google App Password in SMTP_PASSWORD."
     if bool(username) != bool(password):
         return "Configure both SMTP_USERNAME and SMTP_PASSWORD, or neither."
     return None
