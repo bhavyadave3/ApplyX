@@ -83,6 +83,17 @@ def index():
                            WHERE user_id = ?""",
                         (user_id,),
                     )
+                    db.execute(
+                        "DELETE FROM password_reset_tokens WHERE user_id = ?",
+                        (user_id,),
+                    )
+                    db.execute(
+                        """INSERT INTO user_auth_versions (user_id, version)
+                           VALUES (?, 1)
+                           ON CONFLICT(user_id) DO UPDATE SET
+                             version = user_auth_versions.version + 1""",
+                        (user_id,),
+                    )
                 db.commit()
             except integrity_error_types() as error:
                 db.rollback()

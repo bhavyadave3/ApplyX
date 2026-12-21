@@ -38,21 +38,30 @@ def create_app(test_config=None):
             "auth.register",
             "auth.resend_verification",
             "auth.verify_email",
+            "auth.forgot_password",
+            "auth.reset_password",
             "static",
         }
         if request.endpoint not in public_endpoints and not session.get("user_id"):
             return redirect(url_for("auth.login"))
         if session.get("user_id"):
             user = get_db().execute(
-                """SELECT u.id, u.email, u.full_name, v.verified_at
+                """SELECT u.id, u.email, u.full_name, v.verified_at,
+                          COALESCE(av.version, 0) AS auth_version
                    FROM users u
                    LEFT JOIN email_verifications v ON v.user_id = u.id
+                   LEFT JOIN user_auth_versions av ON av.user_id = u.id
                    WHERE u.id = ?""",
                 (session["user_id"],),
             ).fetchone()
             if user is None:
                 session.clear()
                 return redirect(url_for("auth.login"))
+            if session.get("auth_version", 0) != user["auth_version"]:
+                session.clear()
+                if request.endpoint not in public_endpoints:
+                    flash("Your session has expired. Sign in again.", "error")
+                    return redirect(url_for("auth.login"))
             if not user["verified_at"]:
                 session.clear()
                 if request.endpoint not in public_endpoints:
@@ -60,6 +69,13 @@ def create_app(test_config=None):
                     return redirect(url_for("auth.login"))
             else:
                 g.current_user = user
+
+    @app.after_request
+    def protect_token_pages(response):
+        if request.endpoint in {"auth.verify_email", "auth.reset_password"}:
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Referrer-Policy"] = "no-referrer"
+        return response
 
     @app.context_processor
     def inject_user():

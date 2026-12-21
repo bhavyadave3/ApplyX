@@ -8,6 +8,7 @@ from urllib.parse import urljoin, urlsplit
 
 from disposable_email_domains import blocklist
 from flask import current_app, url_for
+from werkzeug.security import generate_password_hash
 
 from database import get_db
 
@@ -115,25 +116,28 @@ def email_delivery_configuration_error():
     return None
 
 
-def verification_url(token):
+def _action_url(endpoint, token):
     base_url = current_app.config.get("PUBLIC_URL", "").strip()
     parsed = urlsplit(base_url)
     if not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise RuntimeError("Set APPLYX_PUBLIC_URL to the canonical application URL.")
     if parsed.scheme != "https" and parsed.hostname not in {"localhost", "127.0.0.1"}:
         raise RuntimeError("APPLYX_PUBLIC_URL must use HTTPS outside local development.")
-    path = url_for("auth.verify_email", token=token)
+    path = url_for(endpoint, token=token)
     return urljoin(base_url.rstrip("/") + "/", path.lstrip("/"))
 
 
-def send_verification_email(recipient, name, token):
+def verification_url(token):
+    return _action_url("auth.verify_email", token)
+
+
+def _send_email(recipient, subject, body, action_link):
     configuration_error = email_delivery_configuration_error()
     if configuration_error:
         raise RuntimeError(configuration_error)
-    verify_url = verification_url(token)
     if current_app.testing and current_app.config.get("MAIL_SUPPRESS_SEND"):
         current_app.extensions.setdefault("email_outbox", []).append(
-            {"to": recipient, "url": verify_url}
+            {"to": recipient, "url": action_link, "subject": subject}
         )
         return
 
@@ -145,18 +149,10 @@ def send_verification_email(recipient, name, token):
     use_ssl = current_app.config.get("SMTP_USE_SSL", False)
 
     message = EmailMessage()
-    message["Subject"] = "Verify your ApplyX email address"
+    message["Subject"] = subject
     message["From"] = sender
     message["To"] = recipient
-    message.set_content(
-        "Hello {name},\n\n"
-        "Confirm your email address to activate your ApplyX account. "
-        "This link expires in one hour:\n\n{url}\n\n"
-        "If you did not request this, you can ignore this email.\n".format(
-            name=name or "there",
-            url=verify_url,
-        )
-    )
+    message.set_content(body)
 
     if use_ssl:
         smtp_client = smtplib.SMTP_SSL(
@@ -175,6 +171,131 @@ def send_verification_email(recipient, name, token):
         if username:
             client.login(username, password)
         client.send_message(message)
+
+
+def send_verification_email(recipient, name, token):
+    verify_url = verification_url(token)
+    body = (
+        "Hello {name},\n\n"
+        "Confirm your email address to activate your ApplyX account. "
+        "This link expires in one hour:\n\n{url}\n\n"
+        "If you did not request this, you can ignore this email.\n"
+    ).format(name=name or "there", url=verify_url)
+    send_subject = "Verify your ApplyX email address"
+    _send_email(recipient, send_subject, body, verify_url)
+
+
+def send_password_reset_email(recipient, name, token):
+    reset_url = _action_url("auth.reset_password", token)
+    body = (
+        "Hello {name},\n\n"
+        "Use this link to choose a new password for your ApplyX account. "
+        "It expires in one hour and can only be used once:\n\n{url}\n\n"
+        "If you did not request a password reset, ignore this email. "
+        "Your current password will remain unchanged.\n"
+    ).format(name=name or "there", url=reset_url)
+    _send_email(
+        recipient,
+        "Reset your ApplyX password",
+        body,
+        reset_url,
+    )
+
+
+def issue_password_reset_token(user_id):
+    db = get_db()
+    row = db.execute(
+        "SELECT last_sent_at FROM password_reset_tokens WHERE user_id = ?",
+        (user_id,),
+    ).fetchone()
+    now = datetime.now(timezone.utc)
+    if row and row["last_sent_at"]:
+        last_sent_at = datetime.fromisoformat(row["last_sent_at"])
+        if now - last_sent_at < RESEND_COOLDOWN:
+            return None
+
+    token = secrets.token_urlsafe(32)
+    db.execute(
+        """INSERT INTO password_reset_tokens
+           (user_id, token_hash, expires_at, last_sent_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             token_hash = excluded.token_hash,
+             expires_at = excluded.expires_at,
+             last_sent_at = excluded.last_sent_at""",
+        (
+            user_id,
+            hashlib.sha256(token.encode("utf-8")).hexdigest(),
+            (now + TOKEN_LIFETIME).isoformat(),
+            now.isoformat(),
+        ),
+    )
+    db.commit()
+    return token
+
+
+def release_password_reset_cooldown(user_id, token):
+    if not token:
+        return
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    db = get_db()
+    db.execute(
+        """UPDATE password_reset_tokens SET last_sent_at = ''
+           WHERE user_id = ? AND token_hash = ?""",
+        (user_id, token_hash),
+    )
+    db.commit()
+
+
+def password_reset_token_is_valid(token):
+    if not token:
+        return False
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    row = get_db().execute(
+        """SELECT expires_at FROM password_reset_tokens
+           WHERE token_hash = ?""",
+        (token_hash,),
+    ).fetchone()
+    return bool(
+        row and datetime.fromisoformat(row["expires_at"]) > datetime.now(timezone.utc)
+    )
+
+
+def confirm_password_reset(token, password):
+    if not token:
+        return None
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    db = get_db()
+    row = db.execute(
+        """SELECT user_id, expires_at FROM password_reset_tokens
+           WHERE token_hash = ?""",
+        (token_hash,),
+    ).fetchone()
+    now = datetime.now(timezone.utc)
+    if not row or datetime.fromisoformat(row["expires_at"]) <= now:
+        return None
+
+    db.execute(
+        "UPDATE users SET password_hash = ? WHERE id = ?",
+        (generate_password_hash(password), row["user_id"]),
+    )
+    cursor = db.execute(
+        """UPDATE password_reset_tokens SET token_hash = ''
+           WHERE user_id = ? AND token_hash = ? AND expires_at > ?""",
+        (row["user_id"], token_hash, now.isoformat()),
+    )
+    if cursor.rowcount != 1:
+        db.rollback()
+        return None
+    db.execute(
+        """INSERT INTO user_auth_versions (user_id, version)
+           VALUES (?, 1)
+           ON CONFLICT(user_id) DO UPDATE SET
+             version = user_auth_versions.version + 1""",
+        (row["user_id"],),
+    )
+    db.commit()
+    return row["user_id"]
 
 
 def token_is_valid(token):

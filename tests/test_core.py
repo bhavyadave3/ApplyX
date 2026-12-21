@@ -184,6 +184,129 @@ def test_gmail_requires_app_password_for_smtp_delivery(app):
         assert email_delivery_configuration_error() is None
 
 
+def test_password_reset_uses_one_time_email_link_and_confirmation(client, app):
+    create_user(client)
+    other_session = app.test_client()
+    signed_in_elsewhere = other_session.post(
+        "/login",
+        data={"email": "person@example.com", "password": "a-strong-password"},
+        follow_redirects=True,
+    )
+    assert b"A clearer path forward" in signed_in_elsewhere.data
+
+    requested = client.post(
+        "/forgot-password",
+        data={"email": "person@example.com"},
+        follow_redirects=True,
+    )
+    assert requested.status_code == 200
+    assert b"If a verified account uses that address" in requested.data
+    reset_email = client.application.extensions["email_outbox"][-1]
+    assert reset_email["subject"] == "Reset your ApplyX password"
+    parsed_url = urlsplit(reset_email["url"])
+    token = parse_qs(parsed_url.query)["token"][0]
+
+    with app.app_context():
+        reset_row = get_db().execute(
+            """SELECT t.token_hash, t.expires_at
+               FROM password_reset_tokens t JOIN users u ON u.id = t.user_id
+               WHERE u.email = ?""",
+            ("person@example.com",),
+        ).fetchone()
+        assert reset_row["token_hash"] != token
+        assert reset_row["expires_at"]
+
+    reset_page = client.get(reset_email["url"])
+    assert reset_page.status_code == 200
+    assert b"Confirm new password" in reset_page.data
+    assert reset_page.headers["Cache-Control"] == "no-store"
+    assert reset_page.headers["Referrer-Policy"] == "no-referrer"
+
+    short_password = client.post(
+        parsed_url.path,
+        data={
+            "token": token,
+            "password": "short",
+            "confirm_password": "short",
+        },
+        follow_redirects=True,
+    )
+    assert b"Use a password between 10 and 1024 characters" in short_password.data
+
+    mismatch = client.post(
+        parsed_url.path,
+        data={
+            "token": token,
+            "password": "a-new-strong-password",
+            "confirm_password": "a-different-password",
+        },
+        follow_redirects=True,
+    )
+    assert b"The passwords do not match" in mismatch.data
+
+    changed = client.post(
+        parsed_url.path,
+        data={
+            "token": token,
+            "password": "a-new-strong-password",
+            "confirm_password": "a-new-strong-password",
+        },
+        follow_redirects=True,
+    )
+    assert changed.status_code == 200
+    assert b"Your password has been updated" in changed.data
+    with app.app_context():
+        assert get_db().execute(
+            "SELECT token_hash FROM password_reset_tokens"
+        ).fetchone()["token_hash"] == ""
+    stale_session = other_session.get("/dashboard")
+    assert stale_session.status_code == 302
+    assert stale_session.headers["Location"].endswith("/login")
+
+    old_password = client.post(
+        "/login",
+        data={"email": "person@example.com", "password": "a-strong-password"},
+    )
+    assert b"Email or password is incorrect" in old_password.data
+    new_password = client.post(
+        "/login",
+        data={"email": "person@example.com", "password": "a-new-strong-password"},
+        follow_redirects=True,
+    )
+    assert new_password.status_code == 200
+    assert b"A clearer path forward" in new_password.data
+
+    replay = client.post(
+        parsed_url.path,
+        data={
+            "token": token,
+            "password": "another-new-password",
+            "confirm_password": "another-new-password",
+        },
+    )
+    assert replay.status_code == 302
+    assert replay.headers["Location"].endswith("/forgot-password")
+
+
+def test_password_reset_response_does_not_disclose_unknown_addresses(client, app):
+    create_user(client)
+    known = client.post(
+        "/forgot-password",
+        data={"email": "person@example.com"},
+        follow_redirects=True,
+    )
+    outbox_count = len(client.application.extensions["email_outbox"])
+    unknown = client.post(
+        "/forgot-password",
+        data={"email": "nobody@example.com"},
+        follow_redirects=True,
+    )
+    generic_message = b"If a verified account uses that address"
+    assert generic_message in known.data
+    assert generic_message in unknown.data
+    assert len(client.application.extensions["email_outbox"]) == outbox_count
+
+
 def test_missing_smtp_is_reported_and_retry_does_not_wait(client, app):
     app.config["MAIL_SUPPRESS_SEND"] = False
     app.config["SMTP_HOST"] = ""
@@ -533,6 +656,8 @@ def test_postgres_schema_and_parameter_conversion_are_portable():
     assert "COLLATE NOCASE" not in POSTGRES_SCHEMA
     assert "user_id BIGINT NOT NULL REFERENCES users(id)" in POSTGRES_SCHEMA
     assert "user_id BIGINT PRIMARY KEY REFERENCES users(id)" in POSTGRES_SCHEMA
+    assert "CREATE TABLE IF NOT EXISTS password_reset_tokens" in POSTGRES_SCHEMA
+    assert "CREATE TABLE IF NOT EXISTS user_auth_versions" in POSTGRES_SCHEMA
     query = "SELECT '?' AS literal FROM jobs WHERE title = ? AND company = ?"
     assert DatabaseConnection._postgres_placeholders(query) == (
         "SELECT '?' AS literal FROM jobs WHERE title = %s AND company = %s"

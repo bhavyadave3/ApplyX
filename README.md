@@ -71,6 +71,8 @@ Set specializations, role keywords, preferred location, employment type, and rem
 
 New accounts must verify ownership of their email before signing in. ApplyX also rejects addresses whose domains appear in the maintained `disposable-email-domains` blocklist. Verification links are one-time, expire after one hour, and can be resent once per minute. Changing the account email revokes the old verification and requires verifying the new address. Accounts created before this feature must verify via **Resend email verification** on the sign-in page.
 
+**Forgot password** sends a one-time link only to an existing verified account. The link expires after one hour; users choose and confirm a new password on the site. Responses do not reveal whether an email address has an account. Password reset and verification use the same SMTP configuration.
+
 Configure these environment variables for outgoing mail:
 
 - `APPLYX_PUBLIC_URL`: canonical public origin, including `https://` (for example, `https://applyx.example.com`). This is used to build verification links. On Render, ApplyX automatically uses Render's `RENDER_EXTERNAL_URL` when this is unset; set `APPLYX_PUBLIC_URL` to override it or when running elsewhere.

@@ -6,12 +6,17 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from automation.application_assistant import stop_assistance
 from database import get_db, integrity_error_types, is_unique_violation, log_activity
 from services.email_verification import (
+    confirm_password_reset,
     confirm_verification_token,
     email_delivery_configuration_error,
+    issue_password_reset_token,
     is_disposable_email,
     is_email_verified,
     issue_verification_token,
+    password_reset_token_is_valid,
+    release_password_reset_cooldown,
     release_verification_cooldown,
+    send_password_reset_email,
     send_verification_email,
     token_is_valid,
 )
@@ -116,6 +121,11 @@ def login():
             _close_browser_assistance()
             session.clear()
             session["user_id"] = user["id"]
+            auth_version = get_db().execute(
+                "SELECT version FROM user_auth_versions WHERE user_id = ?",
+                (user["id"],),
+            ).fetchone()
+            session["auth_version"] = auth_version["version"] if auth_version else 0
             session.permanent = True
             log_activity(user["id"], "Signed in")
             return redirect(url_for("main.dashboard"))
@@ -169,11 +179,86 @@ def verify_email():
         _close_browser_assistance()
         session.clear()
         session["user_id"] = user_id
+        auth_version = get_db().execute(
+            "SELECT version FROM user_auth_versions WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        session["auth_version"] = auth_version["version"] if auth_version else 0
         session.permanent = True
         log_activity(user_id, "Verified email address")
         flash("Email verified. You can now use ApplyX.", "success")
         return redirect(url_for("main.dashboard"))
     return render_template("verify_email.html", token=token, valid=token_is_valid(token))
+
+
+@bp.route("/forgot-password", methods=("GET", "POST"))
+def forgot_password():
+    if request.method == "POST":
+        configuration_error = email_delivery_configuration_error()
+        if configuration_error:
+            current_app.logger.warning(
+                "Password reset email is not configured: %s", configuration_error
+            )
+            flash("Password reset is unavailable: " + configuration_error, "error")
+            return render_template("forgot_password.html"), 503
+
+        email = request.form.get("email", "").strip().lower()
+        if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) and not is_disposable_email(email):
+            user = get_db().execute(
+                """SELECT u.id, u.email, u.full_name
+                   FROM users u
+                   JOIN email_verifications v ON v.user_id = u.id
+                   WHERE u.email = ? AND v.verified_at IS NOT NULL""",
+                (email,),
+            ).fetchone()
+            if user:
+                token = issue_password_reset_token(user["id"])
+                if token:
+                    try:
+                        send_password_reset_email(user["email"], user["full_name"], token)
+                    except (OSError, RuntimeError, smtplib.SMTPException):
+                        release_password_reset_cooldown(user["id"], token)
+                        current_app.logger.exception(
+                            "Could not send password reset email for account %s",
+                            user["id"],
+                        )
+        flash(
+            "If a verified account uses that address, a password reset link will be sent. "
+            "Check your inbox and spam folder.",
+            "success",
+        )
+        return redirect(url_for("auth.login"))
+    return render_template("forgot_password.html")
+
+
+@bp.route("/reset-password", methods=("GET", "POST"))
+def reset_password():
+    token = (
+        request.form.get("token", "").strip()
+        if request.method == "POST"
+        else request.args.get("token", "").strip()
+    )
+    if request.method == "POST":
+        password = request.form.get("password", "")
+        confirmation = request.form.get("confirm_password", "")
+        if len(password) < 10 or len(password) > 1024:
+            flash("Use a password between 10 and 1024 characters.", "error")
+        elif password != confirmation:
+            flash("The passwords do not match.", "error")
+        else:
+            user_id = confirm_password_reset(token, password)
+            if user_id is None:
+                flash("That reset link is invalid or expired. Request a new one.", "error")
+                return redirect(url_for("auth.forgot_password"))
+            session.clear()
+            log_activity(user_id, "Changed password using reset link")
+            flash("Your password has been updated. Sign in with your new password.", "success")
+            return redirect(url_for("auth.login"))
+    return render_template(
+        "reset_password.html",
+        token=token,
+        valid=password_reset_token_is_valid(token),
+    )
 
 
 @bp.post("/logout")

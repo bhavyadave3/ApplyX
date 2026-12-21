@@ -19,7 +19,10 @@
     {% if mode == "register" %}<small class="field-hint">Use at least 10 characters. You must verify your email before signing in. Temporary email domains are blocked.</small>{% endif %}
     <button class="button button-primary button-wide" type="submit">{{ "Create account" if mode == "register" else "Sign in" }} <span>→</span></button>
   </form>
-  {% if mode == "login" %}<div class="auth-switch"><a href="{{ url_for('auth.resend_verification') }}">Resend email verification</a></div>{% endif %}
+  {% if mode == "login" %}
+  <div class="auth-switch"><a href="{{ url_for('auth.forgot_password') }}">Forgot password?</a></div>
+  <div class="auth-switch"><a href="{{ url_for('auth.resend_verification') }}">Resend email verification</a></div>
+  {% endif %}
   <div class="auth-switch">{{ "Already have an account?" if mode == "register" else "New to ApplyX?" }} <a href="{{ url_for('auth.login' if mode == 'register' else 'auth.register') }}">{{ "Sign in" if mode == "register" else "Create an account" }}</a></div>
   <div class="auth-assurance"><span class="shield">◇</span><span>Private by design. Your email must be verified to access your account.</span></div>
 </main>
