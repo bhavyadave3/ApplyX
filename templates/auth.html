@@ -16,10 +16,11 @@
     <input class="text-input" id="email" name="email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" required>
     <label class="field-label" for="password">Password</label>
     <input class="text-input" id="password" name="password" type="password" autocomplete="{{ 'new-password' if mode == 'register' else 'current-password' }}" minlength="{{ 10 if mode == 'register' else 1 }}" required>
-    {% if mode == "register" %}<small class="field-hint">Use at least 10 characters.</small>{% endif %}
+    {% if mode == "register" %}<small class="field-hint">Use at least 10 characters. You must verify your email before signing in. Temporary email domains are blocked.</small>{% endif %}
     <button class="button button-primary button-wide" type="submit">{{ "Create account" if mode == "register" else "Sign in" }} <span>→</span></button>
   </form>
+  {% if mode == "login" %}<div class="auth-switch"><a href="{{ url_for('auth.resend_verification') }}">Resend email verification</a></div>{% endif %}
   <div class="auth-switch">{{ "Already have an account?" if mode == "register" else "New to ApplyX?" }} <a href="{{ url_for('auth.login' if mode == 'register' else 'auth.register') }}">{{ "Sign in" if mode == "register" else "Create an account" }}</a></div>
-  <div class="auth-assurance"><span class="shield">◇</span><span>Private by design. Your resume and profile are stored locally.</span></div>
+  <div class="auth-assurance"><span class="shield">◇</span><span>Private by design. Your email must be verified to access your account.</span></div>
 </main>
 {% endblock %}

@@ -67,6 +67,19 @@ On-demand discovery currently uses public API feeds from **Arbeitnow**, **Remoti
 
 Set specializations, role keywords, preferred location, employment type, and remote-only mode in **Profile → Job preferences**. Preferences are stored with the account and contribute to each user's match ranking; remote-only is also enforced as a jobs-list filter. Matching uses the resume's extracted text and user-selected preferences locally; ApplyX does not send resume contents to external AI providers or job boards. Scores are heuristic guidance, not a hiring prediction. Add another provider only through its permitted API/feed and keep its terms, attribution, and rate limits in place.
 
+## Email verification
+
+New accounts must verify ownership of their email before signing in. ApplyX also rejects addresses whose domains appear in the maintained `disposable-email-domains` blocklist. Verification links are one-time, expire after one hour, and can be resent once per minute. Changing the account email revokes the old verification and requires verifying the new address. Accounts created before this feature must verify via **Resend email verification** on the sign-in page.
+
+Configure these environment variables for outgoing mail:
+
+- `APPLYX_PUBLIC_URL`: canonical public origin, including `https://` (for example, `https://applyx.example.com`). This is used to build verification links; it is required to send mail.
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`: mail server, port (587 by default), and sender address.
+- `SMTP_USERNAME`, `SMTP_PASSWORD`: set both when the mail server requires authentication.
+- `SMTP_USE_TLS=true`: use STARTTLS (the default). For implicit TLS, set `SMTP_USE_TLS=false` and `SMTP_USE_SSL=true`.
+
+On Render, add these values to the web service environment and use credentials from your SMTP provider. Keep the password private. Registration remains unverified if email delivery fails; configure mail and use the resend link to retry. The domain blocklist is updated when the `disposable-email-domains` dependency is upgraded; as with any blocklist, newly created or unlisted temporary domains may not be recognized immediately.
+
 ## Data and matching notes
 
 - SQLite uses foreign keys, parameterized SQL, and indexes. All user-specific resume, match, application, and cover-letter reads are scoped to the authenticated user.

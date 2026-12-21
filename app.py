@@ -33,18 +33,33 @@ def create_app(test_config=None):
 
     @app.before_request
     def require_login():
-        public_endpoints = {"auth.login", "auth.register", "static"}
+        public_endpoints = {
+            "auth.login",
+            "auth.register",
+            "auth.resend_verification",
+            "auth.verify_email",
+            "static",
+        }
         if request.endpoint not in public_endpoints and not session.get("user_id"):
             return redirect(url_for("auth.login"))
         if session.get("user_id"):
             user = get_db().execute(
-                "SELECT id, email, full_name FROM users WHERE id = ?",
+                """SELECT u.id, u.email, u.full_name, v.verified_at
+                   FROM users u
+                   LEFT JOIN email_verifications v ON v.user_id = u.id
+                   WHERE u.id = ?""",
                 (session["user_id"],),
             ).fetchone()
             if user is None:
                 session.clear()
                 return redirect(url_for("auth.login"))
-            g.current_user = user
+            if not user["verified_at"]:
+                session.clear()
+                if request.endpoint not in public_endpoints:
+                    flash("Verify your email address before continuing.", "error")
+                    return redirect(url_for("auth.login"))
+            else:
+                g.current_user = user
 
     @app.context_processor
     def inject_user():

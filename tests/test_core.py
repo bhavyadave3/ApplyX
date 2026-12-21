@@ -1,6 +1,7 @@
 import io
 import json
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import pymupdf
@@ -20,6 +21,8 @@ def app(tmp_path):
             "TESTING": True,
             "WTF_CSRF_ENABLED": False,
             "SECRET_KEY": "test-key-not-for-production",
+            "PUBLIC_URL": "https://applyx.example.test",
+            "MAIL_SUPPRESS_SEND": True,
             "DATABASE": str(tmp_path / "test.sqlite3"),
             "RESUME_UPLOAD_FOLDER": str(tmp_path / "resumes"),
             "DOCUMENT_UPLOAD_FOLDER": str(tmp_path / "documents"),
@@ -36,9 +39,20 @@ def client(app):
 
 
 def create_user(client, email="person@example.com"):
-    return client.post(
+    response = client.post(
         "/register",
         data={"full_name": "Taylor Example", "email": email, "password": "a-strong-password"},
+        follow_redirects=True,
+    )
+    outbox = client.application.extensions.get("email_outbox", [])
+    if not outbox:
+        return response
+    verify_url = outbox.pop()["url"]
+    parsed_url = urlsplit(verify_url)
+    token = parse_qs(parsed_url.query)["token"][0]
+    return client.post(
+        parsed_url.path,
+        data={"token": token},
         follow_redirects=True,
     )
 
@@ -71,6 +85,137 @@ def test_registration_hashes_password_and_protects_dashboard(client, app):
         assert user["password_hash"] != "a-strong-password"
         assert user["password_hash"].startswith("scrypt:")
 
+
+def test_registration_blocks_disposable_domains(client, app):
+    response = client.post(
+        "/register",
+        data={
+            "full_name": "Taylor Example",
+            "email": "taylor@mailinator.com",
+            "password": "a-strong-password",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert b"Temporary email addresses are not accepted" in response.data
+    with app.app_context():
+        assert get_db().execute("SELECT COUNT(*) AS count FROM users").fetchone()["count"] == 0
+    assert not client.application.extensions.get("email_outbox")
+
+
+def test_email_must_be_confirmed_before_sign_in(client, app):
+    response = client.post(
+        "/register",
+        data={
+            "full_name": "Taylor Example",
+            "email": "verify@example.com",
+            "password": "a-strong-password",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert b"verify your email before signing in" in response.data
+    with client.session_transaction() as browser_session:
+        assert "user_id" not in browser_session
+
+    verify_url = client.application.extensions["email_outbox"][0]["url"]
+    parsed_url = urlsplit(verify_url)
+    token = parse_qs(parsed_url.query)["token"][0]
+    with app.app_context():
+        verification = get_db().execute(
+            """SELECT ev.token_hash, ev.verified_at
+               FROM email_verifications ev JOIN users u ON u.id = ev.user_id
+               WHERE u.email = ?""",
+            ("verify@example.com",),
+        ).fetchone()
+        assert verification["token_hash"] != token
+        assert verification["verified_at"] is None
+
+    confirmation_page = client.get(verify_url)
+    assert b"Confirm your address" in confirmation_page.data
+    with app.app_context():
+        assert get_db().execute(
+            "SELECT verified_at FROM email_verifications"
+        ).fetchone()["verified_at"] is None
+
+    confirmed = client.post(
+        parsed_url.path,
+        data={"token": token},
+        follow_redirects=True,
+    )
+    assert confirmed.status_code == 200
+    assert b"Email verified" in confirmed.data
+    with app.app_context():
+        verification = get_db().execute(
+            "SELECT token_hash, verified_at FROM email_verifications"
+        ).fetchone()
+        assert verification["verified_at"]
+        assert verification["token_hash"] == ""
+
+    replay = client.post(parsed_url.path, data={"token": token})
+    assert replay.status_code == 302
+    assert replay.headers["Location"].endswith("/resend-verification")
+
+
+def test_resending_verification_does_not_disclose_account_existence(client):
+    existing = client.post(
+        "/resend-verification",
+        data={"email": "nobody@example.com"},
+        follow_redirects=True,
+    )
+    assert existing.status_code == 200
+    assert b"If this address can receive a verification email" in existing.data
+
+
+def test_email_change_rejects_disposable_and_requires_new_verification(client, app):
+    create_user(client)
+    with client.session_transaction() as browser_session:
+        user_id = browser_session["user_id"]
+
+    rejected = client.post(
+        "/profile/",
+        data={
+            "form_type": "profile",
+            "full_name": "Taylor Example",
+            "email": "temporary@mailinator.com",
+            "location": "",
+            "headline": "",
+        },
+        follow_redirects=True,
+    )
+    assert b"Temporary email addresses are not accepted" in rejected.data
+    with app.app_context():
+        user = get_db().execute(
+            "SELECT email FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        assert user["email"] == "person@example.com"
+        assert get_db().execute(
+            "SELECT verified_at FROM email_verifications WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()["verified_at"]
+
+    changed = client.post(
+        "/profile/",
+        data={
+            "form_type": "profile",
+            "full_name": "Taylor Example",
+            "email": "new-address@example.com",
+            "location": "",
+            "headline": "",
+        },
+        follow_redirects=True,
+    )
+    assert changed.status_code == 200
+    assert b"Verify the new address before signing in" in changed.data
+    with client.session_transaction() as browser_session:
+        assert "user_id" not in browser_session
+    with app.app_context():
+        verification = get_db().execute(
+            "SELECT verified_at FROM email_verifications WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        assert verification["verified_at"] is None
+    assert client.application.extensions["email_outbox"]
 
 def test_resume_matches_are_user_scoped_and_explainable(client, app):
     create_user(client)
@@ -327,6 +472,7 @@ def test_postgres_schema_and_parameter_conversion_are_portable():
     assert "PRAGMA foreign_keys" not in POSTGRES_SCHEMA
     assert "COLLATE NOCASE" not in POSTGRES_SCHEMA
     assert "user_id BIGINT NOT NULL REFERENCES users(id)" in POSTGRES_SCHEMA
+    assert "user_id BIGINT PRIMARY KEY REFERENCES users(id)" in POSTGRES_SCHEMA
     query = "SELECT '?' AS literal FROM jobs WHERE title = ? AND company = ?"
     assert DatabaseConnection._postgres_placeholders(query) == (
         "SELECT '?' AS literal FROM jobs WHERE title = %s AND company = %s"
@@ -343,6 +489,8 @@ def test_login_survives_app_restart_with_the_same_database(tmp_path):
         "TESTING": True,
         "WTF_CSRF_ENABLED": False,
         "SECRET_KEY": "stable-test-secret",
+        "PUBLIC_URL": "https://applyx.example.test",
+        "MAIL_SUPPRESS_SEND": True,
         "DATABASE": database_path,
     }
     first_client = create_app(config).test_client()

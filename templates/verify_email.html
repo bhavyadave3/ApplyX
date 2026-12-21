@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% set page_title = "Verify email" %}
+{% block title %}{{ page_title }}{% endblock %}
+{% block auth_content %}
+<main class="auth-card">
+  <div class="auth-kicker"><span class="kicker-line"></span> EMAIL VERIFICATION</div>
+  {% if valid %}
+  <h1>Confirm your address.</h1>
+  <p class="auth-subtitle">Confirm this email to activate your ApplyX account. This link can be used once and expires after one hour.</p>
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <button class="button button-primary button-wide" type="submit">Verify email <span>→</span></button>
+  </form>
+  {% else %}
+  <h1>This link has expired.</h1>
+  <p class="auth-subtitle">Verification links are valid for one hour and can only be used once. Request a fresh link to continue.</p>
+  <a class="button button-primary button-wide" href="{{ url_for('auth.resend_verification') }}">Request another link <span>→</span></a>
+  {% endif %}
+</main>
+{% endblock %}
