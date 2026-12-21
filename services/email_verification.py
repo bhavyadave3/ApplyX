@@ -65,6 +65,43 @@ def issue_verification_token(user_id, reset=False):
     return token
 
 
+def release_verification_cooldown(user_id, token):
+    if not token:
+        return
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    db = get_db()
+    db.execute(
+        """UPDATE email_verifications SET last_sent_at = ''
+           WHERE user_id = ? AND token_hash = ? AND verified_at IS NULL""",
+        (user_id, token_hash),
+    )
+    db.commit()
+
+
+def email_delivery_configuration_error():
+    if current_app.testing and current_app.config.get("MAIL_SUPPRESS_SEND"):
+        return None
+    base_url = current_app.config.get("PUBLIC_URL", "").strip()
+    parsed = urlsplit(base_url)
+    if not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        return "Set APPLYX_PUBLIC_URL to the canonical application URL."
+    if parsed.scheme != "https" and parsed.hostname not in {"localhost", "127.0.0.1"}:
+        return "APPLYX_PUBLIC_URL must use HTTPS outside local development."
+    if not current_app.config.get("SMTP_HOST", "").strip():
+        return "Set SMTP_HOST in the service environment."
+    if not current_app.config.get("SMTP_FROM", "").strip():
+        return "Set SMTP_FROM to a sender address verified with your mail provider."
+    if not 1 <= current_app.config.get("SMTP_PORT", 587) <= 65535:
+        return "Set SMTP_PORT to a valid mail server port."
+    if current_app.config.get("SMTP_USE_TLS", True) and current_app.config.get("SMTP_USE_SSL", False):
+        return "Choose SMTP STARTTLS or SMTP SSL, not both."
+    username = current_app.config.get("SMTP_USERNAME", "").strip()
+    password = current_app.config.get("SMTP_PASSWORD", "")
+    if bool(username) != bool(password):
+        return "Configure both SMTP_USERNAME and SMTP_PASSWORD, or neither."
+    return None
+
+
 def verification_url(token):
     base_url = current_app.config.get("PUBLIC_URL", "").strip()
     parsed = urlsplit(base_url)
@@ -77,6 +114,9 @@ def verification_url(token):
 
 
 def send_verification_email(recipient, name, token):
+    configuration_error = email_delivery_configuration_error()
+    if configuration_error:
+        raise RuntimeError(configuration_error)
     verify_url = verification_url(token)
     if current_app.testing and current_app.config.get("MAIL_SUPPRESS_SEND"):
         current_app.extensions.setdefault("email_outbox", []).append(
@@ -90,12 +130,6 @@ def send_verification_email(recipient, name, token):
     password = current_app.config.get("SMTP_PASSWORD", "")
     use_tls = current_app.config.get("SMTP_USE_TLS", True)
     use_ssl = current_app.config.get("SMTP_USE_SSL", False)
-    if not host or not sender:
-        raise RuntimeError("Configure SMTP_HOST and SMTP_FROM to send verification emails.")
-    if use_tls and use_ssl:
-        raise RuntimeError("Choose SMTP STARTTLS or SMTP SSL, not both.")
-    if bool(username) != bool(password):
-        raise RuntimeError("Configure both SMTP_USERNAME and SMTP_PASSWORD, or neither.")
 
     message = EmailMessage()
     message["Subject"] = "Verify your ApplyX email address"

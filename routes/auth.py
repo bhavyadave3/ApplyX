@@ -7,9 +7,11 @@ from automation.application_assistant import stop_assistance
 from database import get_db, integrity_error_types, is_unique_violation, log_activity
 from services.email_verification import (
     confirm_verification_token,
+    email_delivery_configuration_error,
     is_disposable_email,
     is_email_verified,
     issue_verification_token,
+    release_verification_cooldown,
     send_verification_email,
     token_is_valid,
 )
@@ -61,23 +63,36 @@ def register():
                 session.clear()
                 log_activity(user_id, "Account created")
                 token = issue_verification_token(user_id)
-                try:
-                    send_verification_email(email, name, token)
-                except (OSError, RuntimeError, smtplib.SMTPException):
-                    current_app.logger.exception(
-                        "Could not send verification email for new account %s", user_id
+                configuration_error = email_delivery_configuration_error()
+                if configuration_error:
+                    release_verification_cooldown(user_id, token)
+                    current_app.logger.warning(
+                        "Email verification is not configured: %s", configuration_error
                     )
                     flash(
-                        "Your account was created, but the verification email could not "
-                        "be sent. Configure email delivery or try resending later.",
+                        "Your account was created, but email verification cannot be sent: "
+                        + configuration_error,
                         "error",
                     )
                 else:
-                    flash(
-                        "Account created. Check your inbox and verify your email before "
-                        "signing in. The link expires in one hour.",
-                        "success",
-                    )
+                    try:
+                        send_verification_email(email, name, token)
+                    except (OSError, RuntimeError, smtplib.SMTPException):
+                        release_verification_cooldown(user_id, token)
+                        current_app.logger.exception(
+                            "Could not send verification email for new account %s", user_id
+                        )
+                        flash(
+                            "Your account was created, but the verification email could "
+                            "not be sent. Check the email server settings and retry.",
+                            "error",
+                        )
+                    else:
+                        flash(
+                            "Account created. Check your inbox and verify your email "
+                            "before signing in. The link expires in one hour.",
+                            "success",
+                        )
                 return redirect(url_for("auth.login"))
         flash(error, "error")
     return render_template("auth.html", mode="register")
@@ -110,6 +125,14 @@ def login():
 @bp.route("/resend-verification", methods=("GET", "POST"))
 def resend_verification():
     if request.method == "POST":
+        configuration_error = email_delivery_configuration_error()
+        if configuration_error:
+            current_app.logger.warning(
+                "Email verification is not configured: %s", configuration_error
+            )
+            flash("Email verification is unavailable: " + configuration_error, "error")
+            return redirect(url_for("auth.login"))
+
         email = request.form.get("email", "").strip().lower()
         if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) and not is_disposable_email(email):
             user = get_db().execute(
@@ -121,13 +144,14 @@ def resend_verification():
                     try:
                         send_verification_email(user["email"], user["full_name"], token)
                     except (OSError, RuntimeError, smtplib.SMTPException):
+                        release_verification_cooldown(user["id"], token)
                         current_app.logger.exception(
                             "Could not resend verification email for account %s",
                             user["id"],
                         )
         flash(
-            "If this address can receive a verification email, a message will be sent "
-            "shortly. You can request another link after one minute.",
+            "If this address belongs to an unverified account and email delivery is "
+            "working, a message will be sent. Check your spam folder if it does not arrive.",
             "success",
         )
         return redirect(url_for("auth.login"))

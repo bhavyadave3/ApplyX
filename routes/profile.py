@@ -11,8 +11,10 @@ from database import (
 from models.constants import SPECIALIZATIONS
 from services.matching import refresh_user_matches
 from services.email_verification import (
+    email_delivery_configuration_error,
     is_disposable_email,
     issue_verification_token,
+    release_verification_cooldown,
     send_verification_email,
 )
 from services.preferences import get_preferences, save_preferences
@@ -92,21 +94,34 @@ def index():
                 log_activity(user_id, "Updated profile")
                 if email_changed:
                     token = issue_verification_token(user_id, reset=True)
-                    try:
-                        send_verification_email(email, name, token)
-                    except (OSError, RuntimeError, smtplib.SMTPException):
-                        current_app.logger.exception(
-                            "Could not send verification email after address change for account %s",
-                            user_id,
+                    configuration_error = email_delivery_configuration_error()
+                    if configuration_error:
+                        release_verification_cooldown(user_id, token)
+                        current_app.logger.warning(
+                            "Email verification is not configured: %s", configuration_error
                         )
                         message = (
-                            "Email updated, but verification could not be sent. Request a "
-                            "new link from the sign-in page after email delivery is configured."
+                            "Email updated, but verification cannot be sent: "
+                            + configuration_error
                         )
                         category = "error"
                     else:
-                        message = "Email updated. Verify the new address before signing in."
-                        category = "success"
+                        try:
+                            send_verification_email(email, name, token)
+                        except (OSError, RuntimeError, smtplib.SMTPException):
+                            release_verification_cooldown(user_id, token)
+                            current_app.logger.exception(
+                                "Could not send verification email after address change for account %s",
+                                user_id,
+                            )
+                            message = (
+                                "Email updated, but verification could not be sent. Request a "
+                                "new link from the sign-in page after email delivery is configured."
+                            )
+                            category = "error"
+                        else:
+                            message = "Email updated. Verify the new address before signing in."
+                            category = "success"
                     session.clear()
                     flash(message, category)
                     return redirect(url_for("auth.login"))

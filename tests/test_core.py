@@ -164,7 +164,48 @@ def test_resending_verification_does_not_disclose_account_existence(client):
         follow_redirects=True,
     )
     assert existing.status_code == 200
-    assert b"If this address can receive a verification email" in existing.data
+    assert b"If this address belongs to an unverified account" in existing.data
+
+
+def test_missing_smtp_is_reported_and_retry_does_not_wait(client, app):
+    app.config["MAIL_SUPPRESS_SEND"] = False
+    response = client.post(
+        "/register",
+        data={
+            "full_name": "Taylor Example",
+            "email": "retry@example.com",
+            "password": "a-strong-password",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert b"Set SMTP_HOST in the service environment" in response.data
+    assert not client.application.extensions.get("email_outbox")
+
+    retry = client.post(
+        "/resend-verification",
+        data={"email": "retry@example.com"},
+        follow_redirects=True,
+    )
+    assert b"Set SMTP_HOST in the service environment" in retry.data
+
+    with app.app_context():
+        last_sent_at = get_db().execute(
+            """SELECT ev.last_sent_at
+               FROM email_verifications ev JOIN users u ON u.id = ev.user_id
+               WHERE u.email = ?""",
+            ("retry@example.com",),
+        ).fetchone()["last_sent_at"]
+        assert last_sent_at == ""
+
+    app.config["MAIL_SUPPRESS_SEND"] = True
+    delivered = client.post(
+        "/resend-verification",
+        data={"email": "retry@example.com"},
+        follow_redirects=True,
+    )
+    assert delivered.status_code == 200
+    assert client.application.extensions["email_outbox"]
 
 
 def test_email_change_rejects_disposable_and_requires_new_verification(client, app):
@@ -216,6 +257,7 @@ def test_email_change_rejects_disposable_and_requires_new_verification(client, a
         ).fetchone()
         assert verification["verified_at"] is None
     assert client.application.extensions["email_outbox"]
+
 
 def test_resume_matches_are_user_scoped_and_explainable(client, app):
     create_user(client)
