@@ -73,7 +73,7 @@ New accounts must verify ownership of their email before signing in. ApplyX also
 
 Configure these environment variables for outgoing mail:
 
-- `APPLYX_PUBLIC_URL`: canonical public origin, including `https://` (for example, `https://applyx.example.com`). This is used to build verification links; it is required to send mail.
+- `APPLYX_PUBLIC_URL`: canonical public origin, including `https://` (for example, `https://applyx.example.com`). This is used to build verification links. On Render, ApplyX automatically uses Render's `RENDER_EXTERNAL_URL` when this is unset; set `APPLYX_PUBLIC_URL` to override it or when running elsewhere.
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`: mail server, port (587 by default), and sender address.
 - `SMTP_USERNAME`, `SMTP_PASSWORD`: set both when the mail server requires authentication.
 - `SMTP_USE_TLS=true`: use STARTTLS (the default). For implicit TLS, set `SMTP_USE_TLS=false` and `SMTP_USE_SSL=true`.

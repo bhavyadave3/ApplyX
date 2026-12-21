@@ -564,6 +564,19 @@ def test_configured_data_directory_keeps_sqlite_and_uploads_together(tmp_path):
     assert Path(application.config["RESUME_UPLOAD_FOLDER"]).is_dir()
 
 
+def test_render_public_url_is_used_when_no_override_is_configured(tmp_path, monkeypatch):
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://applyx.onrender.com")
+    application = create_app(
+        {
+            "TESTING": True,
+            "SECRET_KEY": "stable-test-secret",
+            "PUBLIC_URL": "",
+            "DATA_DIR": str(tmp_path / "render-data"),
+        }
+    )
+    assert application.config["PUBLIC_URL"] == "https://applyx.onrender.com"
+
+
 def test_saved_preferences_change_personalized_rankings(client, app):
     create_user(client)
     job_id = add_job(app, experience_min=2)

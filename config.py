@@ -27,6 +27,10 @@ class Config:
 
 def configure_instance(app):
     instance = Path(app.instance_path)
+    app.config["PUBLIC_URL"] = (
+        app.config.get("PUBLIC_URL")
+        or os.environ.get("RENDER_EXTERNAL_URL", "")
+    ).strip().rstrip("/")
     data_dir = Path(app.config["DATA_DIR"]) if app.config.get("DATA_DIR") else instance
     data_dir.mkdir(parents=True, exist_ok=True)
     app.config["DATA_DIR"] = str(data_dir)
