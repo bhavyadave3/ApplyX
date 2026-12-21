@@ -82,7 +82,7 @@ On Render, add these values to the web service environment and use credentials f
 
 ### Gmail SMTP
 
-For Gmail or Google Workspace, set `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, and `SMTP_USE_TLS=true`. Set `SMTP_FROM` and `SMTP_USERNAME` to your Gmail address and `SMTP_PASSWORD` to a Google **App Password** (not your normal account password). App Passwords require 2-Step Verification on the Google account; create one in [Google Account security settings](https://myaccount.google.com/apppasswords) and save it directly as a Render secret.
+For Gmail or Google Workspace, ApplyX defaults to `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, and `SMTP_USE_TLS=true`. In Render, set `SMTP_USERNAME` to your Gmail address and `SMTP_PASSWORD` to a Google **App Password** (not your normal account password). `SMTP_FROM` defaults to `SMTP_USERNAME`; set it separately only if using a verified Gmail alias. App Passwords require 2-Step Verification on the Google account; create one in [Google Account security settings](https://myaccount.google.com/apppasswords) and save it directly as a Render secret.
 
 ## Data and matching notes
 

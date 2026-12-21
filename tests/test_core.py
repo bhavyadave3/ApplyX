@@ -186,6 +186,7 @@ def test_gmail_requires_app_password_for_smtp_delivery(app):
 
 def test_missing_smtp_is_reported_and_retry_does_not_wait(client, app):
     app.config["MAIL_SUPPRESS_SEND"] = False
+    app.config["SMTP_HOST"] = ""
     response = client.post(
         "/register",
         data={

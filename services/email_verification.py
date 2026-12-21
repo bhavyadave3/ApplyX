@@ -97,18 +97,19 @@ def email_delivery_configuration_error():
     smtp_host = current_app.config.get("SMTP_HOST", "").strip().lower()
     if not smtp_host:
         return "Set SMTP_HOST in the service environment."
+    username = current_app.config.get("SMTP_USERNAME", "").strip()
+    password = current_app.config.get("SMTP_PASSWORD", "")
+    is_gmail = smtp_host in {"smtp.gmail.com", "smtp.googlemail.com"}
+    if is_gmail and not username:
+        return "Set SMTP_USERNAME to your Gmail address."
+    if is_gmail and not password:
+        return "Gmail requires a Google App Password in SMTP_PASSWORD."
     if not current_app.config.get("SMTP_FROM", "").strip():
         return "Set SMTP_FROM to a sender address verified with your mail provider."
     if not 1 <= current_app.config.get("SMTP_PORT", 587) <= 65535:
         return "Set SMTP_PORT to a valid mail server port."
     if current_app.config.get("SMTP_USE_TLS", True) and current_app.config.get("SMTP_USE_SSL", False):
         return "Choose SMTP STARTTLS or SMTP SSL, not both."
-    username = current_app.config.get("SMTP_USERNAME", "").strip()
-    password = current_app.config.get("SMTP_PASSWORD", "")
-    if smtp_host in {"smtp.gmail.com", "smtp.googlemail.com"} and (
-        not username or not password
-    ):
-        return "Gmail requires SMTP_USERNAME and a Google App Password in SMTP_PASSWORD."
     if bool(username) != bool(password):
         return "Configure both SMTP_USERNAME and SMTP_PASSWORD, or neither."
     return None

@@ -8,11 +8,11 @@ class Config:
     DATABASE_URL = os.environ.get("DATABASE_URL")
     DATA_DIR = os.environ.get("APPLYX_DATA_DIR")
     PUBLIC_URL = os.environ.get("APPLYX_PUBLIC_URL", "").rstrip("/")
-    SMTP_HOST = os.environ.get("SMTP_HOST", "")
+    SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.gmail.com")
     SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
     SMTP_USERNAME = os.environ.get("SMTP_USERNAME", "")
     SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
-    SMTP_FROM = os.environ.get("SMTP_FROM", "")
+    SMTP_FROM = os.environ.get("SMTP_FROM", SMTP_USERNAME)
     SMTP_USE_TLS = os.environ.get("SMTP_USE_TLS", "true").lower() == "true"
     SMTP_USE_SSL = os.environ.get("SMTP_USE_SSL", "false").lower() == "true"
     MAX_CONTENT_LENGTH = 8 * 1024 * 1024
