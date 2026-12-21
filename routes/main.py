@@ -6,6 +6,9 @@ from automation.application_assistant import assistance_state
 from database import get_db, log_activity
 from models.constants import APPLICATION_STATUSES, SPECIALIZATIONS
 from services.cover_letters import create_draft
+from services.job_discovery import SOURCE_NAMES
+from services.matching import preference_alignment
+from services.preferences import get_preferences
 
 
 bp = Blueprint("main", __name__)
@@ -26,24 +29,24 @@ def dashboard():
     user_id = session["user_id"]
     db = get_db()
     counts = {
-        "discovered": db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0],
+        "discovered": db.execute("SELECT COUNT(*) AS count FROM jobs").fetchone()["count"],
         "shortlisted": db.execute(
-            "SELECT COUNT(*) FROM applications WHERE user_id = ? AND status IN ('Shortlisted', 'Saved')",
+            "SELECT COUNT(*) AS count FROM applications WHERE user_id = ? AND status IN ('Shortlisted', 'Saved')",
             (user_id,),
-        ).fetchone()[0],
+        ).fetchone()["count"],
         "applied": db.execute(
-            "SELECT COUNT(*) FROM applications WHERE user_id = ? AND status = 'Applied'",
+            "SELECT COUNT(*) AS count FROM applications WHERE user_id = ? AND status = 'Applied'",
             (user_id,),
-        ).fetchone()[0],
+        ).fetchone()["count"],
         "interviews": db.execute(
-            "SELECT COUNT(*) FROM applications WHERE user_id = ? AND status = 'Interview'",
+            "SELECT COUNT(*) AS count FROM applications WHERE user_id = ? AND status = 'Interview'",
             (user_id,),
-        ).fetchone()[0],
+        ).fetchone()["count"],
     }
     average = db.execute(
-        "SELECT ROUND(AVG(score)) FROM (SELECT job_id, MAX(score) AS score FROM job_matches WHERE user_id = ? GROUP BY job_id)",
+        "SELECT ROUND(AVG(score)) AS average FROM (SELECT job_id, MAX(score) AS score FROM job_matches WHERE user_id = ? GROUP BY job_id) AS user_scores",
         (user_id,),
-    ).fetchone()[0]
+    ).fetchone()["average"]
     best_jobs = db.execute(
         """SELECT j.*, MAX(m.score) AS score
            FROM jobs j JOIN job_matches m ON m.job_id = j.id
@@ -69,9 +72,13 @@ def dashboard():
 @bp.route("/jobs")
 def jobs():
     user_id = session["user_id"]
-    filters = {name: request.args.get(name, "").strip() for name in ("q", "category", "location", "employment", "experience")}
+    filters = {
+        name: request.args.get(name, "").strip()
+        for name in ("q", "category", "location", "employment", "experience", "source")
+    }
     clauses = []
     params = []
+    preferences = get_preferences(user_id)
     if filters["q"]:
         clauses.append("(j.title LIKE ? OR j.company LIKE ? OR j.description LIKE ?)")
         search = "%" + filters["q"][:100] + "%"
@@ -85,13 +92,24 @@ def jobs():
     if filters["employment"]:
         clauses.append("j.employment_type LIKE ?")
         params.append("%" + filters["employment"][:60] + "%")
+    if filters["source"] in SOURCE_NAMES:
+        clauses.append("j.source_name = ?")
+        params.append(filters["source"])
+    if preferences["remote_only"]:
+        clauses.append(
+            "(j.source_name IN ('Remotive', 'Remote OK') "
+            "OR LOWER(j.location || ' ' || j.employment_type) LIKE ?)"
+        )
+        params.append("%remote%")
     if filters["experience"] in EXPERIENCE_FILTERS:
         low, high = EXPERIENCE_FILTERS[filters["experience"]]
         clauses.append("j.experience_min IS NOT NULL AND j.experience_min BETWEEN ? AND ?")
         params.extend((low, high))
     where = "WHERE " + " AND ".join(clauses) if clauses else ""
     rows = get_db().execute(
-        f"""SELECT j.*, MAX(m.score) AS score, a.status AS application_status
+        f"""SELECT j.*, MAX(m.score) AS score,
+                   COUNT(DISTINCT m.resume_id) AS resume_count,
+                   a.status AS application_status
             FROM jobs j
             LEFT JOIN job_matches m ON m.job_id = j.id AND m.user_id = ?
             LEFT JOIN applications a ON a.job_id = j.id AND a.user_id = ?
@@ -100,7 +118,26 @@ def jobs():
             LIMIT 150""",
         [user_id, user_id] + params,
     ).fetchall()
-    return render_template("jobs.html", jobs=rows, filters=filters, categories=CATEGORIES)
+    ranked_rows = []
+    for row in rows:
+        item = dict(row)
+        if item["score"] is None:
+            preference_score, _, _ = preference_alignment(item, preferences)
+            item["score"] = preference_score
+            item["resume_count"] = 0
+        ranked_rows.append(item)
+    ranked_rows.sort(
+        key=lambda item: (
+            item["score"] is not None,
+            item["score"] if item["score"] is not None else -1,
+            item["posted_at"] or "",
+        ),
+        reverse=True,
+    )
+    return render_template(
+        "jobs.html", jobs=ranked_rows, filters=filters, categories=CATEGORIES,
+        sources=SOURCE_NAMES, preferences=preferences,
+    )
 
 
 @bp.post("/jobs/discover")
@@ -110,11 +147,21 @@ def discover():
     result = discover_jobs()
     if result["new"]:
         log_activity(session["user_id"], "Discovered new jobs", str(result["new"]))
-        flash(str(result["new"]) + " new opportunities added from public job sources.", "success")
+        flash(
+            "{} new opportunities added from public job sources.{}".format(
+                result["new"],
+                " Rate-limited: " + ", ".join(result["skipped"]) + "."
+                if result["skipped"] else "",
+            ),
+            "success",
+        )
     elif result["errors"]:
         flash("No new jobs were added. " + " ".join(result["errors"]), "error")
     else:
-        flash("Discovery completed. No new opportunities were found.", "success")
+        message = "Discovery completed. No new opportunities were found."
+        if result["skipped"]:
+            message += " Provider refresh cooldown: " + ", ".join(result["skipped"]) + "."
+        flash(message, "success")
     for error in result["errors"]:
         flash(error, "error")
     return redirect(url_for("main.jobs"))

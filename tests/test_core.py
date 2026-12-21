@@ -7,7 +7,8 @@ import pymupdf
 
 from automation.application_assistant import _field_value, _is_public_https
 from app import create_app
-from database import get_db
+from database import DatabaseConnection, POSTGRES_SCHEMA, SCHEMA, get_db
+from services import job_discovery
 from services.job_discovery import _records
 from services.matching import evaluate, find_skills
 
@@ -319,3 +320,271 @@ def test_browser_assistant_only_maps_approved_contact_fields():
     assert _field_value(Field("text", "first_name", "First name"), profile) is None
     assert _field_value(Field("text", "answer", "Why are you interested?"), profile) is None
     assert _field_value(Field("password", "password", "Password"), profile) is None
+
+
+def test_postgres_schema_and_parameter_conversion_are_portable():
+    assert "AUTOINCREMENT" not in POSTGRES_SCHEMA
+    assert "PRAGMA foreign_keys" not in POSTGRES_SCHEMA
+    assert "COLLATE NOCASE" not in POSTGRES_SCHEMA
+    assert "user_id BIGINT NOT NULL REFERENCES users(id)" in POSTGRES_SCHEMA
+    query = "SELECT '?' AS literal FROM jobs WHERE title = ? AND company = ?"
+    assert DatabaseConnection._postgres_placeholders(query) == (
+        "SELECT '?' AS literal FROM jobs WHERE title = %s AND company = %s"
+    )
+    assert DatabaseConnection._postgres_placeholders(
+        "UPDATE applications SET updated_at = CURRENT_TIMESTAMP"
+    ) == "UPDATE applications SET updated_at = CURRENT_TIMESTAMP::text"
+    assert "CREATE TABLE IF NOT EXISTS job_preferences" in SCHEMA
+
+
+def test_login_survives_app_restart_with_the_same_database(tmp_path):
+    database_path = str(tmp_path / "persistent.sqlite3")
+    config = {
+        "TESTING": True,
+        "WTF_CSRF_ENABLED": False,
+        "SECRET_KEY": "stable-test-secret",
+        "DATABASE": database_path,
+    }
+    first_client = create_app(config).test_client()
+    create_user(first_client, "persistent@example.com")
+
+    restarted_client = create_app(config).test_client()
+    response = restarted_client.post(
+        "/login",
+        data={"email": "persistent@example.com", "password": "a-strong-password"},
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert b"A clearer path forward" in response.data
+
+
+def test_configured_data_directory_keeps_sqlite_and_uploads_together(tmp_path):
+    data_directory = tmp_path / "persistent-data"
+    application = create_app(
+        {
+            "TESTING": True,
+            "SECRET_KEY": "stable-test-secret",
+            "DATA_DIR": str(data_directory),
+        }
+    )
+    assert application.config["DATABASE"] == str(data_directory / "applyx.sqlite3")
+    assert application.config["RESUME_UPLOAD_FOLDER"] == str(
+        data_directory / "uploads" / "resumes"
+    )
+    assert Path(application.config["RESUME_UPLOAD_FOLDER"]).is_dir()
+
+
+def test_saved_preferences_change_personalized_rankings(client, app):
+    create_user(client)
+    job_id = add_job(app, experience_min=2)
+    with client.session_transaction() as browser_session:
+        user_id = browser_session["user_id"]
+    with app.app_context():
+        db = get_db()
+        db.execute(
+            """INSERT INTO resumes
+               (user_id, original_name, stored_name, category, extracted_text)
+               VALUES (?, 'developer.pdf', 'developer.pdf', 'Software Development',
+                       'Python and SQL developer with 2 years experience.')""",
+            (user_id,),
+        )
+        db.commit()
+        from services.matching import refresh_matches
+        refresh_matches(user_id, job_id)
+        original = db.execute(
+            "SELECT score FROM job_matches WHERE user_id = ? AND job_id = ?",
+            (user_id, job_id),
+        ).fetchone()["score"]
+
+    response = client.post(
+        "/profile/",
+        data={
+            "form_type": "preferences",
+            "categories": ["Software Development"],
+            "keywords": "Python, backend",
+            "preferred_location": "Remote",
+            "employment_type": "Full-time",
+            "remote_only": "1",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert b"Job preferences saved" in response.data
+    with app.app_context():
+        row = get_db().execute(
+            """SELECT p.categories_json, p.keywords_json, p.preferred_location,
+                      p.employment_type, p.remote_only, m.score, m.explanation
+               FROM job_preferences p JOIN job_matches m ON m.user_id = p.user_id
+               WHERE p.user_id = ? AND m.job_id = ?""",
+            (user_id, job_id),
+        ).fetchone()
+        assert json.loads(row["categories_json"]) == ["Software Development"]
+        assert json.loads(row["keywords_json"]) == ["Python", "backend"]
+        assert row["remote_only"] == 1
+        assert row["score"] > original
+        assert "preference alignment" in row["explanation"]
+        user = get_db().execute(
+            "SELECT full_name, email FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        assert user["full_name"] == "Taylor Example"
+        assert user["email"] == "person@example.com"
+
+    profile_response = client.post(
+        "/profile/",
+        data={
+            "form_type": "profile",
+            "full_name": "Taylor Updated",
+            "email": "person@example.com",
+            "location": "Toronto",
+            "headline": "Software developer",
+        },
+        follow_redirects=True,
+    )
+    assert profile_response.status_code == 200
+    with app.app_context():
+        saved = get_db().execute(
+            """SELECT u.full_name, p.categories_json
+               FROM users u JOIN job_preferences p ON p.user_id = u.id
+               WHERE u.id = ?""",
+            (user_id,),
+        ).fetchone()
+        assert saved["full_name"] == "Taylor Updated"
+        assert json.loads(saved["categories_json"]) == ["Software Development"]
+
+    listings = client.get("/jobs")
+    assert b"Python Engineer" in listings.data
+
+
+def test_preferences_rank_jobs_without_a_resume(client, app):
+    create_user(client)
+    with client.session_transaction() as browser_session:
+        user_id = browser_session["user_id"]
+    preferred = add_job(app, "source:preferred", experience_min=2)
+    with app.app_context():
+        db = get_db()
+        db.execute(
+            """INSERT INTO jobs
+               (source_key, source_name, title, company, location, employment_type,
+                category, description, skills_json, application_url)
+               VALUES ('source:other', 'Test source', 'Designer', 'Other Co',
+                       'Office', 'Contract', 'Other', 'Design work', '[]',
+                       'https://jobs.example.com/other')"""
+        )
+        db.execute(
+            """INSERT INTO jobs
+               (source_key, source_name, title, company, location, employment_type,
+                category, description, skills_json, application_url)
+               VALUES ('remotive:remote', 'Remotive', 'Python Engineer', 'Remote Co',
+                       'Canada', 'Remote full-time', 'Software Development',
+                       'Python backend role', '["python"]',
+                       'https://remotive.com/remote-jobs/python-engineer')"""
+        )
+        db.commit()
+        other = db.execute(
+            "SELECT id FROM jobs WHERE source_key = 'source:other'"
+        ).fetchone()["id"]
+
+    client.post(
+        "/profile/",
+        data={
+            "form_type": "preferences",
+            "categories": ["Software Development"],
+            "keywords": "Python",
+            "preferred_location": "Remote",
+            "remote_only": "1",
+        },
+    )
+    response = client.get("/jobs")
+    assert response.status_code == 200
+    assert ('href="/jobs/' + str(preferred) + '"').encode() in response.data
+    assert ('href="/jobs/' + str(other) + '"').encode() not in response.data
+    assert b"preference fit" in response.data
+    with app.app_context():
+        user = get_db().execute(
+            "SELECT full_name FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        assert user["full_name"] == "Taylor Example"
+    with app.app_context():
+        remotive = get_db().execute(
+            "SELECT id FROM jobs WHERE source_key = 'remotive:remote'"
+        ).fetchone()["id"]
+    assert ('href="/jobs/' + str(remotive) + '"').encode() in response.data
+
+
+def test_remote_ok_records_normalize_and_keep_source_link():
+    records = list(
+        _records(
+            "Remote OK",
+            [
+                {"legal": "Link to Remote OK as the source."},
+                {
+                    "id": "12345",
+                    "position": "Remote Python Engineer",
+                    "company": "Example Remote",
+                    "url": "https://remoteok.com/remote-jobs/12345-python-engineer",
+                    "tags": ["python", "backend"],
+                    "description": "<p>Use Python and PostgreSQL.</p>",
+                    "date": "2026-12-20T08:00:00+00:00",
+                },
+            ],
+        )
+    )
+    assert len(records) == 1
+    assert records[0]["source_key"] == "Remote OK:12345"
+    assert records[0]["application_url"] == (
+        "https://remoteok.com/remote-jobs/12345-python-engineer"
+    )
+    assert records[0]["employment_type"] == "Remote"
+    assert records[0]["category"] == "Software Development"
+
+
+def test_discovery_uses_three_sources_and_persists_provider_cooldowns(app, monkeypatch):
+    responses = {
+        "https://www.arbeitnow.com/api/job-board-api": {
+            "data": [{
+                "slug": "arbeit-one", "title": "Python Engineer",
+                "company_name": "Arbeit Co", "url": "https://arbeit.example/jobs/1",
+                "description": "Python backend role", "tags": ["python"],
+            }]
+        },
+        "https://remotive.com/api/remote-jobs": {
+            "jobs": [{
+                "id": "remotive-one", "title": "Python Developer",
+                "company_name": "Remotive Co",
+                "url": "https://remotive.com/remote-jobs/python-developer",
+                "description": "Python backend role", "tags": ["python"],
+                "job_type": "full_time",
+            }]
+        },
+        "https://remoteok.com/api": [{
+            "id": "remote-one", "position": "Python Engineer",
+            "company": "Remote Co", "tags": ["python"],
+            "description": "Python backend role", "date": "2026-12-20",
+        }],
+    }
+    calls = []
+
+    def fake_fetch(url):
+        calls.append(url)
+        return responses[url]
+
+    monkeypatch.setattr(job_discovery, "_fetch_json", fake_fetch)
+    with app.app_context():
+        result = job_discovery.discover_jobs()
+        assert result["sources"] == 3
+        assert result["new"] == 3
+        assert not result["errors"]
+        assert len(get_db().execute("SELECT id FROM jobs").fetchall()) == 3
+        sync_rows = get_db().execute(
+            "SELECT source_name FROM source_syncs ORDER BY source_name"
+        ).fetchall()
+        assert [row["source_name"] for row in sync_rows] == [
+            "Arbeitnow", "Remote OK", "Remotive"
+        ]
+
+        calls.clear()
+        second_result = job_discovery.discover_jobs()
+        assert second_result["sources"] == 0
+        assert second_result["skipped"] == ["Arbeitnow", "Remotive", "Remote OK"]
+        assert calls == []

@@ -13,9 +13,9 @@ csrf = CSRFProtect()
 def create_app(test_config=None):
     app = Flask(__name__, instance_relative_config=True)
     app.config.from_object(Config)
-    configure_instance(app)
     if test_config:
         app.config.update(test_config)
+    configure_instance(app)
     csrf.init_app(app)
 
     from routes.auth import bp as auth_bp

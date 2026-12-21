@@ -41,7 +41,47 @@ def extract_min_experience(text):
     return None
 
 
-def evaluate(resume_text, job):
+def preference_alignment(job, preferences):
+    if not any(
+        preferences.get(field)
+        for field in (
+            "categories", "keywords", "preferred_location",
+            "employment_type", "remote_only",
+        )
+    ):
+        return None, 0, 0
+    total = 0
+    earned = 0
+    job_text = " ".join(
+        (job["title"] + " " + job["description"]).lower().split()
+    )
+    if preferences.get("categories"):
+        total += 8
+        if job["category"] in preferences["categories"]:
+            earned += 8
+    if preferences.get("keywords"):
+        total += 4
+        if any(keyword.lower() in job_text for keyword in preferences["keywords"]):
+            earned += 4
+    if preferences.get("preferred_location"):
+        total += 4
+        if preferences["preferred_location"].lower() in job["location"].lower():
+            earned += 4
+    if preferences.get("employment_type"):
+        total += 2
+        if preferences["employment_type"].lower() in job["employment_type"].lower():
+            earned += 2
+    if preferences.get("remote_only"):
+        total += 2
+        if (
+            job["source_name"] in {"Remotive", "Remote OK"}
+            or "remote" in (job["location"] + " " + job["employment_type"]).lower()
+        ):
+            earned += 2
+    return (round(earned * 100 / total), earned, total) if total else (None, 0, 0)
+
+
+def evaluate(resume_text, job, preferences=None):
     resume_skills = set(find_skills(resume_text))
     job_skills = set(json.loads(job["skills_json"] or "[]"))
     if not job_skills:
@@ -85,6 +125,14 @@ def evaluate(resume_text, job):
             if resume_education
             else "the resume does not verify the education requirement"
         )
+    preference_score, preference_earned, preference_total = preference_alignment(
+        job, preferences or {}
+    )
+    if preference_score is not None:
+        score = round(score * 0.85 + preference_score * 0.15)
+        reasons.append(
+            "preference alignment: {}/{}".format(preference_earned, preference_total)
+        )
     if not reasons:
         reasons.append("limited explicit criteria were available for comparison")
     return score, matched, missing, experience_compatible, education_compatible, "; ".join(reasons)
@@ -94,12 +142,15 @@ def refresh_matches(user_id, job_id):
     db = get_db()
     job = db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     resumes = db.execute("SELECT * FROM resumes WHERE user_id = ?", (user_id,)).fetchall()
+    from services.preferences import get_preferences
+
+    preferences = get_preferences(user_id)
     if not job:
         return
     db.execute("DELETE FROM job_matches WHERE user_id = ? AND job_id = ?", (user_id, job_id))
     for resume in resumes:
         score, matched, missing, experience, education, explanation = evaluate(
-            resume["extracted_text"], job
+            resume["extracted_text"], job, preferences
         )
         db.execute(
             """INSERT INTO job_matches

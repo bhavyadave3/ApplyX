@@ -54,9 +54,18 @@ For a Render Web Service, use:
 - **Build Command:** `pip install -r requirements.txt`
 - **Start Command:** `gunicorn app:app --bind 0.0.0.0:$PORT --workers 1`
 
-Set `APPLYX_SECRET_KEY` to a persistent secret in the Render environment. Gunicorn is installed on non-Windows platforms through `requirements.txt`; the Windows environment marker keeps local Windows installs working.
+1. Create a Render PostgreSQL database and set the web service's `DATABASE_URL` to its **internal connection string**. ApplyX uses PostgreSQL when this variable is present; otherwise it uses local SQLite.
+2. Set `APPLYX_SECRET_KEY` to a stable, private secret and `APPLYX_HTTPS=true`.
+3. If storing uploaded resume files on Render, attach a persistent disk mounted at `/var/data` and set `APPLYX_DATA_DIR=/var/data`. Without this disk, database rows remain durable in PostgreSQL, but uploaded original files will not survive instance replacement. Extracted resume text is stored in the database.
+4. Deploy the service with the build and start commands above.
 
-The current SQLite database and uploaded files are stored on the local filesystem. Render's default filesystem is ephemeral, so data may be lost on redeploy or instance replacement. Configure persistent storage or move the database and uploads to durable managed services before relying on a hosted deployment. The optional Playwright assistant opens a local desktop browser and is not supported on a headless Render service.
+Render's default application filesystem is ephemeral. PostgreSQL persists account/login records, preferences, jobs, matches, applications, and cover letters independently of application restarts. ApplyX does not automatically migrate accounts out of a previous ephemeral SQLite database; users will need to register again unless that database is explicitly migrated. The optional Playwright assistant opens a local desktop browser and is not supported on a headless Render service.
+
+## Job sources and matching preferences
+
+On-demand discovery currently uses public API feeds from **Arbeitnow**, **Remotive**, and **Remote OK**. ApplyX links each listing to its original source and labels the provider. Provider cooldowns are stored in the database; Remotive is refreshed at most once every six hours, staying within its published recommendation of no more than four API requests per day. Providers may be unavailable, change their feeds, or remove listings.
+
+Set specializations, role keywords, preferred location, employment type, and remote-only mode in **Profile → Job preferences**. Preferences are stored with the account and contribute to each user's match ranking; remote-only is also enforced as a jobs-list filter. Matching uses the resume's extracted text and user-selected preferences locally; ApplyX does not send resume contents to external AI providers or job boards. Scores are heuristic guidance, not a hiring prediction. Add another provider only through its permitted API/feed and keep its terms, attribution, and rate limits in place.
 
 ## Data and matching notes
 

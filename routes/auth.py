@@ -1,11 +1,9 @@
 import re
-import sqlite3
-
 from flask import Blueprint, flash, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from automation.application_assistant import stop_assistance
-from database import get_db, log_activity
+from database import get_db, integrity_error_types, is_unique_violation, log_activity
 
 
 bp = Blueprint("auth", __name__)
@@ -35,19 +33,21 @@ def register():
             db = get_db()
             try:
                 cursor = db.execute(
-                    "INSERT INTO users (email, password_hash, full_name) VALUES (?, ?, ?)",
+                    """INSERT INTO users (email, password_hash, full_name)
+                       VALUES (?, ?, ?) RETURNING id""",
                     (email, generate_password_hash(password), name),
                 )
+                user_id = cursor.fetchone()["id"]
                 db.commit()
                 _close_browser_assistance()
                 session.clear()
-                session["user_id"] = cursor.lastrowid
+                session["user_id"] = user_id
                 session.permanent = True
-                log_activity(cursor.lastrowid, "Account created")
+                log_activity(user_id, "Account created")
                 return redirect(url_for("main.dashboard"))
-            except sqlite3.IntegrityError as exc:
+            except integrity_error_types() as exc:
                 db.rollback()
-                if "UNIQUE constraint failed" in str(exc):
+                if is_unique_violation(exc):
                     error = "An account with that email already exists."
                 else:
                     raise

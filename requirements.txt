@@ -5,3 +5,4 @@ python-docx>=1.1,<2
 playwright>=1.49,<2
 pytest>=8.3,<9
 gunicorn>=23,<24; platform_system != "Windows"
+psycopg[binary]>=3.2,<4

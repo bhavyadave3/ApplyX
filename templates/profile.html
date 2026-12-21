@@ -4,9 +4,11 @@
 {% block content %}
 <section class="page-heading"><div><div class="eyebrow">YOUR VERIFIED DETAILS</div><h1>Your profile<span class="heading-period">.</span></h1><p class="page-subtitle">These details can be used to prepare drafts and prefill contact fields when you explicitly choose browser assistance.</p></div></section>
 <div class="profile-layout">
+  <div class="profile-main-column">
   <section class="panel profile-form-panel"><div class="panel-heading"><div><div class="eyebrow">PERSONAL INFORMATION</div><h2>Contact details</h2></div></div>
     <form method="post" class="form-stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="form_type" value="profile">
       <label class="field-label" for="full_name">Full name</label><input class="text-input" id="full_name" name="full_name" value="{{ user.full_name }}" autocomplete="name" maxlength="120" required>
       <label class="field-label" for="email">Email address</label><input class="text-input" type="email" id="email" name="email" value="{{ user.email }}" autocomplete="email" maxlength="254" required>
       <label class="field-label" for="location">Location</label><input class="text-input" id="location" name="location" value="{{ user.location }}" autocomplete="address-level2" maxlength="160" placeholder="City, region">
@@ -14,6 +16,29 @@
       <div class="form-actions"><button class="button button-primary" type="submit">Save profile <span>→</span></button></div>
     </form>
   </section>
-  <aside class="panel profile-privacy-panel"><span class="privacy-illustration">◇</span><div class="eyebrow">LOCAL BY DEFAULT</div><h2>Your details are yours.</h2><p>Profile information and resumes are stored in the local SQLite database and uploads folder. ApplyX does not send them to job sources during discovery.</p><div class="privacy-divider"></div><small>Browser assistance sends only the contact fields you approve to the public application page you selected.</small></aside>
+  <section class="panel preferences-panel">
+    <div class="panel-heading"><div><div class="eyebrow">PERSONALIZED DISCOVERY</div><h2>Job preferences</h2></div><span class="spark-icon">✳</span></div>
+    <p class="muted-copy">Saved preferences help rank roles alongside your resume match. Resume text stays in your configured database and is not sent to job boards or an AI provider.</p>
+    <form method="post" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="form_type" value="preferences">
+      <label class="field-label">Specializations</label>
+      <div class="preference-categories">
+        {% for category in categories %}
+        <label class="preference-check"><input type="checkbox" name="categories" value="{{ category }}" {% if category in preferences.categories %}checked{% endif %}><span>{{ category }}</span></label>
+        {% endfor %}
+      </div>
+      <label class="field-label" for="keywords">Role keywords <span class="label-optional">UP TO 12, COMMA-SEPARATED</span></label>
+      <input class="text-input" id="keywords" name="keywords" value="{{ preferences.keywords|join(', ') }}" maxlength="800" placeholder="backend, Python, data analyst">
+      <div class="preference-fields">
+        <div><label class="field-label" for="preferred_location">Preferred job location</label><input class="text-input" id="preferred_location" name="preferred_location" value="{{ preferences.preferred_location }}" maxlength="160" placeholder="City, region, or country"></div>
+        <div><label class="field-label" for="employment_type">Employment type</label><input class="text-input" id="employment_type" name="employment_type" value="{{ preferences.employment_type }}" maxlength="80" placeholder="Full-time, contract…"></div>
+      </div>
+      <label class="preference-check remote-preference"><input type="checkbox" name="remote_only" value="1" {% if preferences.remote_only %}checked{% endif %}><span>Only show jobs listed as remote</span></label>
+      <div class="form-actions"><button class="button button-primary" type="submit">Save preferences <span>→</span></button></div>
+    </form>
+  </section>
+  </div>
+  <aside class="panel profile-privacy-panel"><span class="privacy-illustration">◇</span><div class="eyebrow">PRIVATE BY DESIGN</div><h2>Your details are yours.</h2><p>ApplyX stores account and preference data in its configured database. Resume files use the configured private uploads directory. For hosted Render deployments, configure PostgreSQL and a persistent disk as described in the README.</p><div class="privacy-divider"></div><small>Discovery sends search requests to the configured public job sources. It never uploads your resume. Matching is a transparent local heuristic, not a third-party AI model.</small></aside>
 </div>
 {% endblock %}

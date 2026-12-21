@@ -5,6 +5,8 @@ from pathlib import Path
 
 class Config:
     SECRET_KEY = os.environ.get("APPLYX_SECRET_KEY")
+    DATABASE_URL = os.environ.get("DATABASE_URL")
+    DATA_DIR = os.environ.get("APPLYX_DATA_DIR")
     MAX_CONTENT_LENGTH = 8 * 1024 * 1024
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
@@ -17,15 +19,23 @@ class Config:
 
 def configure_instance(app):
     instance = Path(app.instance_path)
-    instance.mkdir(parents=True, exist_ok=True)
-    app.config["DATABASE"] = str(instance / "applyx.sqlite3")
-    app.config["RESUME_UPLOAD_FOLDER"] = str(instance / "uploads" / "resumes")
-    app.config["DOCUMENT_UPLOAD_FOLDER"] = str(instance / "uploads" / "documents")
+    data_dir = Path(app.config["DATA_DIR"]) if app.config.get("DATA_DIR") else instance
+    data_dir.mkdir(parents=True, exist_ok=True)
+    app.config["DATA_DIR"] = str(data_dir)
+    app.config["DATABASE"] = app.config.get("DATABASE") or str(data_dir / "applyx.sqlite3")
+    app.config["RESUME_UPLOAD_FOLDER"] = (
+        app.config.get("RESUME_UPLOAD_FOLDER")
+        or str(data_dir / "uploads" / "resumes")
+    )
+    app.config["DOCUMENT_UPLOAD_FOLDER"] = (
+        app.config.get("DOCUMENT_UPLOAD_FOLDER")
+        or str(data_dir / "uploads" / "documents")
+    )
     Path(app.config["RESUME_UPLOAD_FOLDER"]).mkdir(parents=True, exist_ok=True)
     Path(app.config["DOCUMENT_UPLOAD_FOLDER"]).mkdir(parents=True, exist_ok=True)
 
     if not app.config.get("SECRET_KEY"):
-        key_path = instance / "secret_key"
+        key_path = data_dir / "secret_key"
         try:
             with key_path.open("x", encoding="utf-8") as key_file:
                 key_file.write(secrets.token_hex(32))
